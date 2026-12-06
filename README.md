@@ -158,6 +158,8 @@ chmod +x run-local.sh
 DB_PASSWORD=... KEYSTORE_PASSWORD=... ./mvnw spring-boot:run
 ```
 
+Windows 下也可以直接双击根目录的 `start.bat`（内部调用 Git Bash 执行 `run-local.sh`，MySQL 设为开机自启则无需手动启动）。
+
 浏览器打开 <https://localhost:8899>
 
 > 服务只监听 HTTPS（自签证书），首次访问浏览器会提示「连接不是私密连接」，
