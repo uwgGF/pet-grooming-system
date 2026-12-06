@@ -23,6 +23,18 @@ public class DataInitializer implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
 
+    /**
+     * 演示账号口令：12 位随机生成，含大小写字母、数字、符号，符合 PasswordPolicy。
+     *
+     * 落在源码里只因为这是课程演示项目、库里每次重建都要能直接登录；
+     * 真实部署应改为从环境变量或密钥管理读取，并要求首次登录后强制改密。
+     */
+    private static final String PWD_ADMIN = "<removed>";
+    private static final String PWD_USER1 = "<removed>";
+    private static final String PWD_USER2 = "<removed>";
+    private static final String PWD_TECH1 = "<removed>";
+    private static final String PWD_TECH2 = "<removed>";
+
     private final DataStore dataStore;
     private final PasswordHasher passwordHasher;
 
@@ -44,11 +56,11 @@ public class DataInitializer implements ApplicationRunner {
         log.info("检测到空库，开始写入演示数据");
 
         // 种子账号同样走 BCrypt，库里不出现任何明文密码
-        User admin = seed("admin", "admin123", "管理员", "13800000000", "ADMIN");
-        User owner1 = seed("user1", "123456", "张三", "13800000001", "OWNER");
-        User owner2 = seed("user2", "123456", "李四", "13800000002", "OWNER");
-        User techUser1 = seed("tech1", "123456", "王师傅", "13800000003", "TECHNICIAN");
-        User techUser2 = seed("tech2", "123456", "李师傅", "13800000004", "TECHNICIAN");
+        User admin = seed("admin", PWD_ADMIN, "管理员", "13800000000", "ADMIN");
+        User owner1 = seed("user1", PWD_USER1, "张三", "13800000001", "OWNER");
+        User owner2 = seed("user2", PWD_USER2, "李四", "13800000002", "OWNER");
+        User techUser1 = seed("tech1", PWD_TECH1, "王师傅", "13800000003", "TECHNICIAN");
+        User techUser2 = seed("tech2", PWD_TECH2, "李师傅", "13800000004", "TECHNICIAN");
         for (User user : new User[]{admin, owner1, owner2, techUser1, techUser2}) {
             dataStore.addUser(user);
         }
