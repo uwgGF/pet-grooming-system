@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>宠物洗护预约系统</title>
+<style>
+:root {
+  --primary: #6366f1; --primary-light: #818cf8; --primary-dark: #4f46e5;
+  --accent: #f59e0b; --success: #10b981; --danger: #ef4444;
+  --warning: #f59e0b; --info: #3b82f6;
+  --bg: #f0f2f7; --card: #ffffff; --text: #1e293b;
+  --text-secondary: #64748b; --border: #e2e8f0;
+  --shadow: 0 4px 24px rgba(0,0,0,0.06);
+  --shadow-lg: 0 12px 40px rgba(0,0,0,0.1);
+  --radius: 16px; --radius-sm: 10px;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family: -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif; background: var(--bg); min-height: 100vh; color: var(--text); }
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #c7c7cc; border-radius: 3px; }
+
+/* Header */
+.site-header {
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #a78bfa 100%);
+  padding: 0; position: relative; overflow: hidden;
+}
+.site-header::before { content:''; position:absolute; top:-50%; right:-20%; width:500px; height:500px; background:rgba(255,255,255,0.06); border-radius:50%; }
+.site-header::after { content:''; position:absolute; bottom:-60%; left:-10%; width:400px; height:400px; background:rgba(255,255,255,0.04); border-radius:50%; }
+.header-inner { position:relative; z-index:1; max-width:960px; margin:0 auto; padding:32px 24px 28px; display:flex; align-items:center; justify-content:space-between; }
+.brand { display:flex; align-items:center; gap:14px; color:#fff; }
+.brand-icon { width:50px; height:50px; background:rgba(255,255,255,0.18); border-radius:14px; display:flex; align-items:center; justify-content:center; font-size:26px; backdrop-filter:blur(8px); }
+.brand h1 { font-size:1.4em; font-weight:700; letter-spacing:1px; }
+.brand p { font-size:0.82em; opacity:0.75; margin-top:2px; }
+.header-user { display:flex; align-items:center; gap:10px; color:rgba(255,255,255,0.9); font-size:0.88em; }
+.header-user .avatar { width:34px; height:34px; background:rgba(255,255,255,0.2); border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:15px; }
+
+.container { max-width:960px; margin:0 auto; padding:24px; }
+
+/* Card */
+.card { background:var(--card); border-radius:var(--radius); padding:28px; margin-bottom:20px; box-shadow:var(--shadow); border:1px solid rgba(0,0,0,0.04); animation:fadeUp .4s ease; }
+@keyframes fadeUp { from{opacity:0;transform:translateY(16px)} to{opacity:1;transform:translateY(0)} }
+
+/* Auth */
+.auth-wrapper { max-width:400px; margin:50px auto; }
+.auth-card { padding:32px 28px; }
+.auth-tabs { display:flex; background:#f1f5f9; border-radius:12px; padding:4px; margin-bottom:24px; }
+.auth-tab { flex:1; padding:10px; text-align:center; border-radius:10px; font-weight:600; font-size:0.92em; cursor:pointer; color:var(--text-secondary); transition:all .25s; }
+.auth-tab.active { background:#fff; color:var(--primary); box-shadow:0 2px 8px rgba(0,0,0,0.06); }
+.auth-logo { text-align:center; margin-bottom:20px; }
+.auth-logo .logo-icon { font-size:2.8em; }
+.auth-logo p { color:var(--text-secondary); font-size:0.85em; margin-top:4px; }
+
+/* Form */
+.form-group { margin-bottom:16px; }
+.form-group label { display:block; margin-bottom:5px; font-weight:600; font-size:0.85em; color:var(--text-secondary); }
+.input-wrap { position:relative; }
+.input-wrap .input-icon { position:absolute; left:14px; top:50%; transform:translateY(-50%); font-size:1em; opacity:0.45; }
+.form-input { width:100%; padding:11px 14px; border:2px solid var(--border); border-radius:var(--radius-sm); font-size:0.92em; transition:all .25s; background:#fafbfc; color:var(--text); }
+.form-input:focus { outline:none; border-color:var(--primary-light); background:#fff; box-shadow:0 0 0 4px rgba(99,102,241,0.08); }
+.form-input::placeholder { color:#cbd5e1; }
+select.form-input { cursor:pointer; }
+.has-icon .form-input { padding-left:38px; }
+
+/* Buttons */
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:10px 20px; border:none; border-radius:var(--radius-sm); font-size:0.88em; font-weight:600; cursor:pointer; transition:all .25s; white-space:nowrap; }
+.btn:active { transform:scale(0.97); }
+.btn-primary { background:linear-gradient(135deg,var(--primary),var(--primary-dark)); color:#fff; box-shadow:0 4px 14px rgba(99,102,241,0.3); }
+.btn-primary:hover { box-shadow:0 6px 20px rgba(99,102,241,0.4); transform:translateY(-1px); }
+.btn-success { background:var(--success); color:#fff; }
+.btn-success:hover { background:#059669; }
+.btn-danger { background:var(--danger); color:#fff; }
+.btn-danger:hover { background:#dc2626; }
+.btn-warning { background:var(--warning); color:#fff; }
+.btn-warning:hover { background:#d97706; }
+.btn-ghost { background:transparent; color:var(--text-secondary); border:2px solid var(--border); }
+.btn-ghost:hover { border-color:var(--primary-light); color:var(--primary); }
+.btn-block { width:100%; }
+.btn-sm { padding:6px 14px; font-size:0.8em; }
+.btn-lg { padding:13px 28px; font-size:0.95em; }
+
+/* Nav Pills */
+.nav-pills { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:22px; padding-bottom:18px; border-bottom:1px solid var(--border); }
+.nav-pill { padding:8px 16px; border-radius:24px; font-size:0.83em; font-weight:600; cursor:pointer; color:var(--text-secondary); background:#f1f5f9; border:none; transition:all .25s; }
+.nav-pill:hover { background:#e2e8f0; color:var(--text); }
+.nav-pill.active, .nav-pill-primary { background:linear-gradient(135deg,var(--primary),var(--primary-dark)); color:#fff; box-shadow:0 3px 10px rgba(99,102,241,0.25); }
+
+/* Table */
+.table-wrapper { overflow-x:auto; border-radius:var(--radius-sm); }
+table { width:100%; border-collapse:separate; border-spacing:0; font-size:0.88em; }
+thead th { background:#f8fafc; padding:12px 14px; text-align:left; font-weight:700; font-size:0.8em; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px; border-bottom:2px solid var(--border); }
+tbody td { padding:12px 14px; border-bottom:1px solid #f1f5f9; color:var(--text); }
+tbody tr { transition:background .2s; }
+tbody tr:hover { background:#f8fafc; }
+tbody tr:last-child td { border-bottom:none; }
+
+/* Badges */
+.badge { display:inline-flex; align-items:center; gap:5px; padding:4px 12px; border-radius:20px; font-size:0.76em; font-weight:700; }
+.badge-pending { background:#fef3c7; color:#92400e; }
+.badge-in_service { background:#dbeafe; color:#1e40af; }
+.badge-completed { background:#d1fae5; color:#065f46; }
+.badge-cancelled { background:#fee2e2; color:#991b1b; }
+
+/* Stats Grid */
+.stats-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-bottom:22px; }
+.stat-card { padding:22px; border-radius:var(--radius); color:#fff; position:relative; overflow:hidden; }
+.stat-card::after { content:''; position:absolute; top:-30%; right:-20%; width:100px; height:100px; background:rgba(255,255,255,0.1); border-radius:50%; }
+.stat-card .stat-icon { font-size:1.5em; margin-bottom:6px; opacity:0.85; }
+.stat-card .stat-num { font-size:1.9em; font-weight:800; line-height:1.1; }
+.stat-card .stat-label { font-size:0.8em; opacity:0.85; margin-top:3px; font-weight:500; }
+.stat-1 { background:linear-gradient(135deg,#6366f1,#8b5cf6); }
+.stat-2 { background:linear-gradient(135deg,#10b981,#34d399); }
+.stat-3 { background:linear-gradient(135deg,#f59e0b,#fbbf24); }
+.stat-4 { background:linear-gradient(135deg,#ef4444,#f87171); }
+.stat-pending { background:linear-gradient(135deg,#f59e0b,#fcd34d); }
+.stat-service { background:linear-gradient(135deg,#3b82f6,#60a5fa); }
+
+/* Item Cards */
+.item-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:14px; }
+.item-card { background:#fff; border:2px solid var(--border); border-radius:var(--radius); padding:18px; transition:all .3s; cursor:default; position:relative; overflow:hidden; }
+.item-card:hover { border-color:var(--primary-light); box-shadow:0 8px 24px rgba(99,102,241,0.12); transform:translateY(-3px); }
+.item-card .item-type { font-size:0.72em; font-weight:700; color:var(--primary); background:#eef2ff; padding:3px 10px; border-radius:6px; display:inline-block; margin-bottom:8px; }
+.item-card .item-name { font-size:1.05em; font-weight:700; margin-bottom:10px; color:var(--text); }
+.item-card .item-meta { display:flex; justify-content:space-between; align-items:center; color:var(--text-secondary); font-size:0.83em; }
+.item-card .item-price { font-size:1.15em; font-weight:800; color:var(--danger); }
+
+/* Order Cards */
+.order-card { background:#fff; border:1px solid var(--border); border-radius:var(--radius); padding:18px; margin-bottom:12px; transition:all .25s; }
+.order-card:hover { box-shadow:0 4px 16px rgba(0,0,0,0.06); }
+.order-card .order-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+.order-card .order-id { font-weight:700; color:var(--primary); font-size:0.9em; }
+.order-card .order-body { display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:0.85em; color:var(--text-secondary); }
+.order-card .order-body .label { color:#94a3b8; font-size:0.85em; }
+.order-card .order-footer { margin-top:12px; padding-top:12px; border-top:1px solid #f1f5f9; display:flex; justify-content:flex-end; gap:8px; }
+
+/* Tech Card */
+.tech-card { background:#fff; border:2px solid var(--border); border-radius:var(--radius); padding:20px; text-align:center; transition:all .3s; }
+.tech-card:hover { border-color:var(--primary-light); transform:translateY(-3px); box-shadow:0 8px 24px rgba(99,102,241,0.1); }
+.tech-card .tech-avatar { width:56px; height:56px; background:linear-gradient(135deg,var(--primary-light),var(--primary)); border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:1.5em; margin:0 auto 10px; color:#fff; }
+.tech-card .tech-name { font-weight:700; font-size:1em; margin-bottom:4px; }
+.tech-card .tech-tag { font-size:0.75em; color:var(--primary); background:#eef2ff; padding:2px 8px; border-radius:6px; display:inline-block; margin-bottom:6px; }
+.tech-card .tech-good { font-size:0.82em; color:var(--text-secondary); }
+
+/* Toast */
+.toast-container { position:fixed; top:20px; right:20px; z-index:9999; display:flex; flex-direction:column; gap:8px; }
+.toast { padding:12px 20px; border-radius:var(--radius-sm); color:#fff; font-weight:600; font-size:0.88em; box-shadow:var(--shadow-lg); animation:slideIn .3s ease,fadeOut .4s ease 2.6s forwards; display:flex; align-items:center; gap:8px; backdrop-filter:blur(8px); }
+.toast-success { background:rgba(16,185,129,0.95); }
+.toast-error { background:rgba(239,68,68,0.95); }
+.toast-info { background:rgba(59,130,246,0.95); }
+@keyframes slideIn { from{transform:translateX(100%);opacity:0} to{transform:translateX(0);opacity:1} }
+@keyframes fadeOut { to{opacity:0;transform:translateY(-10px)} }
+
+/* Section Title */
+.section-title { font-size:1em; font-weight:700; color:var(--text); margin-bottom:14px; display:flex; align-items:center; gap:8px; }
+.section-title::before { content:''; width:4px; height:16px; background:linear-gradient(to bottom,var(--primary),var(--primary-light)); border-radius:2px; }
+
+/* Confirm Modal */
+.modal-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.35); z-index:8000; display:flex; align-items:center; justify-content:center; animation:fadeIn .2s; }
+.modal-box { background:#fff; border-radius:var(--radius); padding:28px; max-width:360px; width:90%; box-shadow:var(--shadow-lg); animation:scaleIn .25s ease; }
+.modal-box h3 { font-size:1em; margin-bottom:8px; }
+.modal-box p { font-size:0.88em; color:var(--text-secondary); margin-bottom:20px; }
+.modal-box .modal-actions { display:flex; gap:10px; justify-content:flex-end; }
+@keyframes fadeIn { from{opacity:0} to{opacity:1} }
+@keyframes scaleIn { from{transform:scale(0.9);opacity:0} to{transform:scale(1);opacity:1} }
+
+/* Loading */
+.loading { text-align:center; padding:30px; color:var(--text-secondary); }
+.loading .spinner { display:inline-block; width:28px; height:28px; border:3px solid var(--border); border-top-color:var(--primary); border-radius:50%; animation:spin .7s linear infinite; }
+@keyframes spin { to{transform:rotate(360deg)} }
+
+/* Misc */
+.hidden { display:none !important; }
+.empty-state { text-align:center; padding:36px 20px; color:var(--text-secondary); }
+.empty-state .empty-icon { font-size:2.6em; margin-bottom:10px; opacity:0.5; }
+.empty-state p { font-size:0.9em; }
+.divider { height:1px; background:var(--border); margin:18px 0; }
+.text-center { text-align:center; }
+.mt-16 { margin-top:16px; }
+.mb-16 { margin-bottom:16px; }
+
+.site-footer { text-align:center; padding:20px; color:var(--text-secondary); font-size:0.78em; opacity:0.7; }
+
+/* Feature Showcase */
+.feature-showcase { max-width:700px; margin:24px auto 0; display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+.feature-card { background:#fff; border-radius:var(--radius); padding:24px 16px; text-align:center; box-shadow:var(--shadow); border:1px solid rgba(0,0,0,0.04); transition:all .3s; animation:fadeUp .5s ease; }
+.feature-card:nth-child(2) { animation-delay:.1s; }
+.feature-card:nth-child(3) { animation-delay:.2s; }
+.feature-card:hover { transform:translateY(-4px); box-shadow:var(--shadow-lg); }
+.feature-icon { font-size:2em; margin-bottom:10px; }
+.feature-title { font-size:0.95em; font-weight:700; color:var(--text); margin-bottom:6px; }
+.feature-desc { font-size:0.78em; color:var(--text-secondary); line-height:1.5; }
+
+@media (max-width:640px) {
+  .header-inner { flex-direction:column; text-align:center; gap:10px; }
+  .stats-grid { grid-template-columns:repeat(2,1fr); }
+  .item-grid { grid-template-columns:1fr; }
+  .nav-pills { justify-content:center; }
+  .container { padding:14px; }
+  .card { padding:18px; }
+  .order-card .order-body { grid-template-columns:1fr; }
+  .feature-showcase { grid-template-columns:1fr; margin-top:16px; }
+}
+</style>
+</head>
+<body>
+
+<div class="toast-container" id="toastContainer"></div>
+
+<!-- Header -->
+<div class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <div class="brand-icon">🐾</div>
+      <div>
+        <h1>宠物洗护预约系统</h1>
+        <p>Online Pet Grooming System</p>
+      </div>
+    </div>
+    <div class="header-user hidden" id="headerUser">
+      <div class="avatar" id="headerAvatar">👤</div>
+      <span id="headerName"></span>
+    </div>
+  </div>
+</div>
+
+<div class="container">
+
+  <!-- Auth Page -->
+  <div id="authPage">
+    <div class="card auth-card auth-wrapper">
+      <div class="auth-logo"><div class="logo-icon">🐾</div><p>欢迎使用宠物洗护预约系统</p></div>
+      <div id="welcomeBanner" style="text-align:center;margin-bottom:20px;padding:16px 14px;background:linear-gradient(135deg,#eef2ff,#f5f3ff);border-radius:14px;border:1px solid #e0e7ff">
+        <div id="welcomeGreeting" style="font-size:1.1em;font-weight:700;color:#4f46e5;margin-bottom:6px"></div>
+        <div style="font-size:0.83em;color:#6366f1">✨ 专业宠物洗护，一键预约，贴心服务</div>
+      </div>
+      <div class="auth-tabs">
+        <div class="auth-tab active" onclick="showTab('login')">登 录</div>
+        <div class="auth-tab" onclick="showTab('register')">注 册</div>
+      </div>
+      <div id="loginForm">
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon">👤</span><input class="form-input" id="loginUser" placeholder="请输入账号"></div></div>
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon">🔒</span><input class="form-input" id="loginPass" type="password" placeholder="请输入密码"></div></div>
+        <button class="btn btn-primary btn-block btn-lg" onclick="doLogin()">登 录</button>
+      </div>
+      <div id="registerForm" class="hidden">
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon">👤</span><input class="form-input" id="regUser" placeholder="请输入账号"></div></div>
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon">🔒</span><input class="form-input" id="regPass" type="password" placeholder="请输入密码"></div></div>
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon">📝</span><input class="form-input" id="regName" placeholder="请输入真实姓名"></div></div>
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon">📱</span><input class="form-input" id="regPhone" placeholder="请输入联系电话"></div></div>
+        <button class="btn btn-success btn-block btn-lg" onclick="doRegister()">注 册</button>
+      </div>
+      <div id="authMsg"></div>
+    </div>
+    <!-- Feature Showcase -->
+    <div class="feature-showcase">
+      <div class="feature-card">
+        <div class="feature-icon">🛁</div>
+        <div class="feature-title">专业洗护</div>
+        <div class="feature-desc">多种洗护项目可选，专业技师为您的爱宠提供贴心服务</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">📅</div>
+        <div class="feature-title">便捷预约</div>
+        <div class="feature-desc">在线一键预约，自由选择技师、项目和时段</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">⭐</div>
+        <div class="feature-title">品质保障</div>
+        <div class="feature-desc">严格服务标准，全程记录可追踪，让您放心托付</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Owner Page -->
+  <div id="ownerPage" class="hidden">
+    <div class="card">
+      <div class="nav-pills" id="ownerNav">
+        <button class="nav-pill nav-pill-primary" onclick="ownerTab(this,'items')">🛁 浏览项目</button>
+        <button class="nav-pill" onclick="ownerTab(this,'techs')">✂️ 查看技师</button>
+        <button class="nav-pill" onclick="ownerTab(this,'booking')">📅 提交预约</button>
+        <button class="nav-pill" onclick="ownerTab(this,'myorders')">📋 我的预约</button>
+        <button class="nav-pill" onclick="showChangePassword()">🔒 修改密码</button>
+        <button class="nav-pill" style="margin-left:auto" onclick="logout()">退出登录</button>
+      </div>
+      <div id="ownerContent"></div>
+    </div>
+  </div>
+
+  <!-- Tech Page -->
+  <div id="techPage" class="hidden">
+    <div class="card">
+      <div class="nav-pills" id="techNav">
+        <button class="nav-pill nav-pill-primary" onclick="techTab(this,'pending')">📬 待接单</button>
+        <button class="nav-pill" onclick="techTab(this,'history')">📝 服务台账</button>
+        <button class="nav-pill" onclick="showChangePassword()">🔒 修改密码</button>
+        <button class="nav-pill" style="margin-left:auto" onclick="logout()">退出登录</button>
+      </div>
+      <div id="techContent"></div>
+    </div>
+  </div>
+
+  <!-- Admin Page -->
+  <div id="adminPage" class="hidden">
+    <div class="card">
+      <div class="nav-pills" id="adminNav">
+        <button class="nav-pill nav-pill-primary" onclick="adminTab(this,'stats')">📊 数据统计</button>
+        <button class="nav-pill" onclick="adminTab(this,'users')">👥 用户管理</button>
+        <button class="nav-pill" onclick="adminTab(this,'types')">📂 分类管理</button>
+        <button class="nav-pill" onclick="adminTab(this,'items')">🛁 项目管理</button>
+        <button class="nav-pill" onclick="adminTab(this,'techs')">✂️ 技师管理</button>
+        <button class="nav-pill" onclick="adminTab(this,'orders')">📋 订单管理</button>
+        <button class="nav-pill" onclick="showChangePassword()">🔒 修改密码</button>
+        <button class="nav-pill" style="margin-left:auto" onclick="logout()">退出登录</button>
+      </div>
+      <div id="adminContent"></div>
+    </div>
+  </div>
+
+</div>
+
+<div class="site-footer">🐾 宠物洗护预约服务系统 &copy; 2025 &nbsp;|&nbsp; 专业 · 便捷 · 品质</div>
+
+<script>
+let currentUser = null;
+let techRefreshTimer = null;
+
+// ===== Toast =====
+function toast(msg, type) {
+  type = type || 'info';
+  const icons = { success:'✅', error:'❌', info:'ℹ️' };
+  const el = document.createElement('div');
+  el.className = 'toast toast-' + type;
+  el.innerHTML = '<span>' + (icons[type]||'') + '</span><span>' + msg + '</span>';
+  document.getElementById('toastContainer').appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+// ===== Confirm Modal =====
+function confirmModal(title, msg) {
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = '<div class="modal-box"><h3>' + title + '</h3><p>' + msg + '</p><div class="modal-actions"><button class="btn btn-ghost btn-sm" id="modalCancel">取消</button><button class="btn btn-primary btn-sm" id="modalOk">确定</button></div></div>';
+    document.body.appendChild(overlay);
+    overlay.querySelector('#modalOk').onclick = () => { overlay.remove(); resolve(true); };
+    overlay.querySelector('#modalCancel').onclick = () => { overlay.remove(); resolve(false); };
+    overlay.addEventListener('click', e => { if (e.target === overlay) { overlay.remove(); resolve(false); } });
+  });
+}
+
+// ===== Loading =====
+function showLoading(container) {
+  container.innerHTML = '<div class="loading"><div class="spinner"></div><p style="margin-top:10px;font-size:0.85em">加载中...</p></div>';
+}
+
+// ===== Auth Tabs =====
+function showTab(tab) {
+  document.querySelectorAll('.auth-tab').forEach((t,i) => { t.classList.toggle('active', tab==='login'? i===0:i===1); });
+  document.getElementById('loginForm').classList.toggle('hidden', tab !== 'login');
+  document.getElementById('registerForm').classList.toggle('hidden', tab !== 'register');
+  document.getElementById('authMsg').innerHTML = '';
+}
+
+// ===== 欢迎语 =====
+function updateWelcome() {
+  const h = new Date().getHours();
+  let greeting = '🌙 夜深了，注意休息';
+  if (h >= 5 && h < 12) greeting = '🌅 早上好，新的一天开始啦！';
+  else if (h >= 12 && h < 14) greeting = '☀️ 中午好，记得吃午饭哦~';
+  else if (h >= 14 && h < 18) greeting = '🌤️ 下午好，今天也要元气满满！';
+  else if (h >= 18 && h < 22) greeting = '🌆 晚上好，辛苦了一天！';
+  const el = document.getElementById('welcomeGreeting');
+  if (el) el.textContent = greeting;
+}
+updateWelcome();
+
+// ===== Login / Register =====
+async function doLogin() {
+  const u = document.getElementById('loginUser').value.trim();
+  const p = document.getElementById('loginPass').value.trim();
+  if (!u || !p) { toast('请输入账号和密码', 'error'); return; }
+  try {
+    const res = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username:u, password:p }) });
+    const data = await res.json();
+    if (data.success) {
+      currentUser = data;
+      document.getElementById('authPage').classList.add('hidden');
+      document.getElementById('headerUser').classList.remove('hidden');
+      document.getElementById('headerName').textContent = data.realName;
+      const avatars = { OWNER:'🐶', TECHNICIAN:'✂️', ADMIN:'⚙️' };
+      document.getElementById('headerAvatar').textContent = avatars[data.role] || '👤';
+      if (data.role === 'OWNER') { document.getElementById('ownerPage').classList.remove('hidden'); loadItems(); }
+      else if (data.role === 'TECHNICIAN') {
+        if (!data.techId) { toast('您的账号尚未关联技师档案，请联系管理员创建', 'error'); logout(); return; }
+        document.getElementById('techPage').classList.remove('hidden'); currentUser.techId = data.techId; loadPendingOrders();
+      }
+      else { document.getElementById('adminPage').classList.remove('hidden'); loadAdminStats(); }
+      toast('欢迎回来，' + data.realName, 'success');
+    } else { toast(data.error || '登录失败，请检查账号密码', 'error'); }
+  } catch(e) { toast('网络错误，请检查服务是否启动', 'error'); }
+}
+
+async function doRegister() {
+  const body = {
+    username: document.getElementById('regUser').value.trim(),
+    password: document.getElementById('regPass').value.trim(),
+    realName: document.getElementById('regName').value.trim(),
+    phone: document.getElementById('regPhone').value.trim()
+  };
+  if (!body.username || !body.password) { toast('请填写必填项', 'error'); return; }
+  try {
+    const res = await fetch('/api/register', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (data.success) { toast('注册成功！请登录', 'success'); showTab('login'); }
+    else { toast(data.error || '注册失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+function logout() {
+  if (techRefreshTimer) { clearInterval(techRefreshTimer); techRefreshTimer = null; }
+  currentUser = null;
+  document.getElementById('authPage').classList.remove('hidden');
+  ['ownerPage','techPage','adminPage','headerUser'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  document.getElementById('loginUser').value = '';
+  document.getElementById('loginPass').value = '';
+  toast('已退出登录', 'info');
+}
+
+// ===== XSS防护 =====
+function esc(s) { if (!s) return ''; return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+
+// ===== API Helpers =====
+const _cache = {};
+const CACHE_TTL = 8000; // 8秒缓存
+async function api(url, useCache) {
+  if (useCache && _cache[url] && Date.now() - _cache[url].ts < CACHE_TTL) return _cache[url].data;
+  const r = await fetch(url); const data = await r.json();
+  if (useCache) _cache[url] = { data, ts: Date.now() };
+  return data;
+}
+async function apiGet(url, useCache) {
+  const sep = url.includes('?') ? '&' : '?';
+  const fullUrl = url + sep + 'adminUserId=' + currentUser.userId;
+  if (useCache && _cache[fullUrl] && Date.now() - _cache[fullUrl].ts < CACHE_TTL) return _cache[fullUrl].data;
+  const r = await fetch(fullUrl); const data = await r.json();
+  if (useCache) _cache[fullUrl] = { data, ts: Date.now() };
+  return data;
+}
+async function apiPost(url, d) {
+  if (currentUser && currentUser.role === 'ADMIN') d.adminUserId = currentUser.userId;
+  // POST操作后清除相关缓存
+  const r = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(d) });
+  const data = await r.json();
+  Object.keys(_cache).forEach(k => delete _cache[k]); // 清除全部缓存
+  return data;
+}
+function badgeClass(s) { return 'badge badge-' + s.toLowerCase(); }
+function statusIcon(s) { const m = { PENDING:'⏳', IN_SERVICE:'🔄', COMPLETED:'✅', CANCELLED:'❌' }; return m[s] || ''; }
+
+// ===== Nav Tab Helpers =====
+function activatePill(btn) {
+  btn.parentElement.querySelectorAll('.nav-pill').forEach(p => { if (p !== btn && !p.getAttribute('onclick').includes('logout')) { p.classList.remove('nav-pill-primary','active'); } });
+  btn.classList.add('nav-pill-primary');
+}
+function ownerTab(btn, tab) { activatePill(btn);
+  const oc = document.getElementById('ownerContent'); showLoading(oc);
+  if (tab==='items') loadItems(); else if (tab==='techs') loadTechs(); else if (tab==='booking') showBooking(); else if (tab==='myorders') loadMyOrders();
+}
+function techTab(btn, tab) { activatePill(btn);
+  const tc = document.getElementById('techContent'); showLoading(tc);
+  if (tab==='pending') loadPendingOrders(); else loadTechHistory();
+}
+function adminTab(btn, tab) { activatePill(btn);
+  const ac = document.getElementById('adminContent'); showLoading(ac);
+  const fn = { stats:loadAdminStats, users:loadAdminUsers, types:loadAdminTypes, items:loadAdminItems, techs:loadAdminTechs, orders:loadAllOrders };
+  if (fn[tab]) fn[tab]();
+}
+
+// ===== Owner Functions =====
+async function loadItems() {
+  const items = await api('/api/items', true);
+  const c = document.getElementById('ownerContent');
+  if (!items.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon">🛁</div><p>暂无可预约项目</p></div>'; return; }
+  let html = '<div class="section-title">可预约洗护项目</div><div class="item-grid">';
+  items.forEach(i => {
+    html += '<div class="item-card"><div class="item-type">' + i.typeName + '</div>'
+      + '<div class="item-name">' + i.itemName + '</div>'
+      + '<div class="item-meta"><span>⏱ ' + i.serviceTime + '分钟</span><span class="item-price">¥' + i.price + '</span></div></div>';
+  });
+  html += '</div>';
+  c.innerHTML = html;
+}
+
+async function loadTechs() {
+  const techs = await api('/api/technicians', true);
+  const c = document.getElementById('ownerContent');
+  if (!techs.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon">✂️</div><p>暂无在岗技师</p></div>'; return; }
+  let html = '<div class="section-title">在岗技师</div><div class="item-grid">';
+  techs.forEach(t => {
+    html += '<div class="tech-card"><div class="tech-avatar">✂️</div>'
+      + '<div class="tech-name">' + t.name + '</div>'
+      + '<div class="tech-tag">技师 #' + t.techId + '</div>'
+      + '<div class="tech-good">擅长: ' + t.goodAt + '</div></div>';
+  });
+  html += '</div>';
+  c.innerHTML = html;
+}
+
+async function showBooking() {
+  const c = document.getElementById('ownerContent');
+  let techOptions = '<option value="">请选择技师</option>';
+  let itemOptions = '<option value="">请选择项目</option>';
+  try {
+    const [techs, items] = await Promise.all([api('/api/technicians', true), api('/api/items', true)]);
+    techs.forEach(t => { techOptions += '<option value="' + t.techId + '">' + t.name + ' (#' + t.techId + ')</option>'; });
+    items.forEach(i => { itemOptions += '<option value="' + i.itemId + '">' + i.itemName + ' (¥' + i.price + ')</option>'; });
+  } catch(e) {}
+  c.innerHTML = '<div class="section-title">提交预约</div>'
+    + '<div style="max-width:420px">'
+    + '<div class="form-group"><label>选择技师</label><select class="form-input" id="bkTech">' + techOptions + '</select></div>'
+    + '<div class="form-group"><label>选择项目</label><select class="form-input" id="bkItem">' + itemOptions + '</select></div>'
+    + '<div class="form-group"><label>预约日期</label><input class="form-input" id="bkDate" type="date"></div>'
+    + '<div class="form-group"><label>预约时段</label><input class="form-input" id="bkSlot" placeholder="如 09:00-10:00"></div>'
+    + '<button class="btn btn-primary btn-lg" onclick="doBooking()">📅 提交预约</button>'
+    + '</div>';
+  // Set min date to today
+  const today = new Date().toISOString().split('T')[0];
+  document.getElementById('bkDate').setAttribute('min', today);
+}
+
+async function doBooking() {
+  const techId = document.getElementById('bkTech').value;
+  const itemId = document.getElementById('bkItem').value;
+  const date = document.getElementById('bkDate').value;
+  const slot = document.getElementById('bkSlot').value;
+  if (!techId || !itemId || !date || !slot) { toast('请完整填写预约信息', 'error'); return; }
+  const ok = await confirmModal('确认预约', '确定要提交该预约吗？');
+  if (!ok) return;
+  const d = { action:'create', userId:currentUser.userId, techId:techId, itemId:itemId, appointDate:date, timeSlot:slot };
+  try {
+    const res = await apiPost('/api/orders', d);
+    if (res.success) { toast('预约成功！订单ID: ' + res.orderId, 'success'); }
+    else { toast('预约失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function loadMyOrders() {
+  const orders = await api('/api/orders?userId=' + currentUser.userId);
+  const c = document.getElementById('ownerContent');
+  if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon">📋</div><p>暂无预约记录</p></div>'; return; }
+  let html = '<div class="section-title">我的预约记录</div>';
+  orders.forEach(o => {
+    html += '<div class="order-card"><div class="order-header"><span class="order-id">#' + o.orderId + '</span>'
+      + '<span class="' + badgeClass(o.orderStatus) + '">' + statusIcon(o.orderStatus) + ' ' + o.statusName + '</span></div>'
+      + '<div class="order-body">'
+      + '<div><span class="label">技师</span><br>' + esc(o.techName) + '</div>'
+      + '<div><span class="label">项目</span><br>' + esc(o.itemName) + '</div>'
+      + '<div><span class="label">日期</span><br>' + o.appointDate + '</div>'
+      + '<div><span class="label">时段</span><br>' + o.timeSlot + '</div>'
+      + '</div>';
+    if (o.orderStatus === 'PENDING') {
+      html += '<div class="order-footer"><button class="btn btn-danger btn-sm" onclick="cancelOrder(' + o.orderId + ')">取消预约</button></div>';
+    }
+    html += '</div>';
+  });
+  c.innerHTML = html;
+}
+
+async function cancelOrder(id) {
+  const ok = await confirmModal('取消预约', '确定要取消该预约吗？此操作不可撤销。');
+  if (!ok) return;
+  await apiPost('/api/orders', { action:'cancel', userId:currentUser.userId, orderId:id });
+  toast('已取消预约', 'info');
+  loadMyOrders();
+}
+
+// ===== Tech Functions =====
+function getTechId() {
+  if (!currentUser.techId) { toast('技师档案异常，请重新登录或联系管理员', 'error'); logout(); throw new Error('no techId'); }
+  return currentUser.techId;
+}
+
+function startTechAutoRefresh() {
+  if (techRefreshTimer) clearInterval(techRefreshTimer);
+  techRefreshTimer = setInterval(() => {
+    const pendingActive = document.querySelector('#techNav .nav-pill-primary');
+    if (pendingActive && pendingActive.textContent.includes('待接单')) loadPendingOrders();
+  }, 15000);
+}
+
+async function loadPendingOrders() {
+  const orders = await api('/api/orders?techId=' + getTechId() + '&status=PENDING');
+  const c = document.getElementById('techContent');
+  // Update nav badge
+  const pendingPill = document.querySelector('#techNav .nav-pill-primary');
+  if (pendingPill) pendingPill.innerHTML = '📬 待接单' + (orders.length ? ' <span style="background:#fff;color:#6366f1;padding:1px 7px;border-radius:10px;font-size:0.75em;margin-left:4px;font-weight:700">' + orders.length + '</span>' : '');
+  if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon">📬</div><p>暂无待接单预约</p></div>'; startTechAutoRefresh(); return; }
+  let html = '<div class="section-title">待接单预约 <span style="font-weight:400;font-size:0.82em;color:var(--text-secondary)">（每15秒自动刷新）</span></div>';
+  orders.forEach(o => {
+    html += '<div class="order-card"><div class="order-header"><span class="order-id">#' + o.orderId + '</span>'
+      + '<span class="badge badge-pending">⏳ 待接单</span></div>'
+      + '<div class="order-body">'
+      + '<div><span class="label">宠主</span><br>' + esc(o.userName) + '</div>'
+      + '<div><span class="label">项目</span><br>' + esc(o.itemName) + '</div>'
+      + '<div><span class="label">日期</span><br>' + o.appointDate + '</div>'
+      + '<div><span class="label">时段</span><br>' + o.timeSlot + '</div>'
+      + '</div>'
+      + '<div class="order-footer"><button class="btn btn-success btn-sm" onclick="acceptOrder(' + o.orderId + ')">✅ 接单</button></div>'
+      + '</div>';
+  });
+  c.innerHTML = html;
+  startTechAutoRefresh();
+}
+
+async function acceptOrder(id) {
+  const ok = await confirmModal('确认接单', '确定接受该预约订单吗？');
+  if (!ok) return;
+  await apiPost('/api/orders', { action:'accept', techId:getTechId(), orderId:id });
+  toast('已接单', 'success');
+  loadPendingOrders();
+}
+
+async function completeOrder(id) {
+  const ok = await confirmModal('确认完成', '确认该服务已完成？');
+  if (!ok) return;
+  await apiPost('/api/orders', { action:'complete', techId:getTechId(), orderId:id });
+  toast('服务已完成', 'success');
+  loadTechHistory();
+}
+
+async function loadTechHistory() {
+  if (techRefreshTimer) { clearInterval(techRefreshTimer); techRefreshTimer = null; }
+  const orders = await api('/api/orders?techId=' + getTechId());
+  const c = document.getElementById('techContent');
+  if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon">📝</div><p>暂无服务记录</p></div>'; return; }
+  let html = '<div class="section-title">历史服务台账</div>';
+  orders.forEach(o => {
+    html += '<div class="order-card"><div class="order-header"><span class="order-id">#' + o.orderId + '</span>'
+      + '<span class="' + badgeClass(o.orderStatus) + '">' + statusIcon(o.orderStatus) + ' ' + o.statusName + '</span></div>'
+      + '<div class="order-body">'
+      + '<div><span class="label">宠主</span><br>' + esc(o.userName) + '</div>'
+      + '<div><span class="label">项目</span><br>' + esc(o.itemName) + '</div>'
+      + '<div><span class="label">日期</span><br>' + o.appointDate + '</div>'
+      + '<div><span class="label">时段</span><br>' + o.timeSlot + '</div>'
+      + '</div>';
+    if (o.orderStatus === 'IN_SERVICE') {
+      html += '<div class="order-footer"><button class="btn btn-warning btn-sm" onclick="completeOrder(' + o.orderId + ')">✅ 完成服务</button></div>';
+    }
+    html += '</div>';
+  });
+  c.innerHTML = html;
+}
+
+// ===== Admin Functions =====
+async function loadAdminStats() {
+  const c = document.getElementById('adminContent');
+  try {
+    const s = await apiGet('/api/admin/stats', true);
+    if (!s || s.success === false) { c.innerHTML = '<div class="empty-state"><p>加载失败，请刷新重试</p></div>'; return; }
+    let html = '<div class="stats-grid">'
+      + '<div class="stat-card stat-1"><div class="stat-icon">📋</div><div class="stat-num">' + s.totalOrders + '</div><div class="stat-label">总订单数</div></div>'
+      + '<div class="stat-card stat-pending"><div class="stat-icon">📬</div><div class="stat-num">' + (s.pendingOrders||0) + '</div><div class="stat-label">待接单</div></div>'
+      + '<div class="stat-card stat-service"><div class="stat-icon">🔄</div><div class="stat-num">' + (s.inServiceOrders||0) + '</div><div class="stat-label">服务中</div></div>'
+      + '<div class="stat-card stat-2"><div class="stat-icon">✅</div><div class="stat-num">' + s.completedOrders + '</div><div class="stat-label">已完成</div></div>'
+      + '<div class="stat-card stat-3"><div class="stat-icon">❌</div><div class="stat-num">' + s.cancelledOrders + '</div><div class="stat-label">已取消</div></div>'
+      + '<div class="stat-card stat-4"><div class="stat-icon">💰</div><div class="stat-num">¥' + s.totalRevenue + '</div><div class="stat-label">总营收</div></div>'
+      + '</div>';
+    if (s.itemPopularity && s.itemPopularity.length > 0) {
+      html += '<div class="section-title">项目预约热度</div><div class="table-wrapper"><table><thead><tr><th>项目</th><th>预约次数</th></tr></thead><tbody>';
+      s.itemPopularity.forEach(p => { html += '<tr><td>' + p.itemName + '</td><td><strong>' + p.count + '</strong> 次</td></tr>'; });
+      html += '</tbody></table></div>';
+    }
+    if (s.techStats && s.techStats.length > 0) {
+      html += '<div class="section-title" style="margin-top:18px">技师服务单量</div><div class="table-wrapper"><table><thead><tr><th>技师</th><th>完成单数</th></tr></thead><tbody>';
+      s.techStats.forEach(t => { html += '<tr><td>' + t.techName + '</td><td><strong>' + t.count + '</strong> 单</td></tr>'; });
+      html += '</tbody></table></div>';
+    }
+    c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="empty-state"><p>⚠️ 加载失败，请刷新重试</p></div>'; }
+}
+
+async function loadAdminUsers() {
+  const c = document.getElementById('adminContent');
+  try {
+    const users = await apiGet('/api/admin/users', true);
+    if (!Array.isArray(users)) { c.innerHTML = '<div class="empty-state"><p>加载失败，请刷新重试</p></div>'; return; }
+  let html = '<div class="section-title">用户管理</div>'
+    + '<div style="margin-bottom:14px"><button class="btn btn-primary btn-sm" onclick="showAddUserForm()">➕ 添加用户</button></div>'
+    + '<div id="addUserArea"></div>'
+    + '<div class="table-wrapper"><table><thead><tr><th>编号</th><th>账号</th><th>姓名</th><th>电话</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+  users.forEach(u => {
+    const roleIcons = { OWNER:'🐶', TECHNICIAN:'✂️', ADMIN:'⚙️' };
+    const isAdmin = u.role === 'ADMIN';
+    const isTech = u.role === 'TECHNICIAN';
+    const toggleText = u.status==='ACTIVE' ? '禁用' : '启用';
+    const toggleClass = u.status==='ACTIVE' ? 'btn-warning' : 'btn-success';
+    html += '<tr><td>' + u.userId + '</td><td>' + esc(u.username) + '</td><td>' + esc(u.realName) + '</td><td>' + esc(u.phone) + '</td>'
+      + '<td>' + (roleIcons[u.role]||'') + ' ' + u.roleName + '</td>'
+      + '<td><span class="badge ' + (u.status==='ACTIVE'?'badge-completed':'badge-cancelled') + '">' + (u.status==='ACTIVE'?'正常':'已禁用') + '</span></td>'
+      + '<td style="white-space:nowrap">';
+    if (isAdmin) {
+      html += '<span style="color:#94a3b8;font-size:0.8em">不可操作</span>';
+    } else {
+      html += '<button class="btn btn-primary btn-sm" onclick="showEditUserForm('+u.userId+',\''+esc(u.username)+'\',\''+esc(u.realName)+'\',\''+esc(u.phone)+'\')">编辑</button> ';
+      html += '<button class="btn '+toggleClass+' btn-sm" onclick="toggleUser('+u.userId+',\''+toggleText+'\')">'+toggleText+'</button> ';
+      html += '<button class="btn btn-warning btn-sm" onclick="showAdminResetPassword('+u.userId+',\''+esc(u.username)+'\')">重置密码</button> ';
+      html += '<button class="btn btn-danger btn-sm" onclick="deleteUser(' + u.userId + ',\'' + esc(u.username) + '\')">删除</button> ';
+      if (isTech && !u.hasTechProfile) {
+        html += '<br><button class="btn btn-primary btn-sm" style="margin-top:4px" onclick="showCreateTechForm('+u.userId+',\''+esc(u.realName)+'\')">创建技师档案</button>';
+      } else if (isTech && u.hasTechProfile) {
+        html += '<br><span style="color:#10b981;font-size:0.8em;margin-top:4px;display:inline-block">✅ 已有技师档案</span>';
+      }
+    }
+    html += '</td></tr>';
+  });
+  html += '</tbody></table></div>';
+  c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="empty-state"><p>⚠️ 加载失败，请刷新重试</p></div>'; }
+}
+
+function showAddUserForm() {
+  const area = document.getElementById('addUserArea');
+  if (area.innerHTML) { area.innerHTML = ''; return; }
+  area.innerHTML = '<div class="card" style="background:#f8fafc;margin-bottom:14px;padding:18px">'
+    + '<div class="section-title">添加新用户</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
+    + '<div class="form-group"><label>账号 *</label><input class="form-input" id="newUsername" placeholder="登录账号"></div>'
+    + '<div class="form-group"><label>密码 *</label><input class="form-input" id="newPassword" type="password" placeholder="登录密码"></div>'
+    + '<div class="form-group"><label>姓名</label><input class="form-input" id="newRealName" placeholder="真实姓名"></div>'
+    + '<div class="form-group"><label>电话</label><input class="form-input" id="newPhone" placeholder="联系电话"></div>'
+    + '<div class="form-group"><label>角色</label><select class="form-input" id="newRole">'
+    + '<option value="OWNER">🐶 宠主</option><option value="TECHNICIAN">✂️ 技师</option><option value="ADMIN">⚙️ 管理员</option>'
+    + '</select></div></div>'
+    + '<div style="margin-top:10px"><button class="btn btn-success btn-sm" onclick="addUser()">✅ 确认添加</button>'
+    + '<button class="btn btn-ghost btn-sm" style="margin-left:8px" onclick="document.getElementById(\'addUserArea\').innerHTML=\'\'">取消</button></div></div>';
+}
+
+async function addUser() {
+  const body = {
+    action: 'add',
+    username: document.getElementById('newUsername').value.trim(),
+    password: document.getElementById('newPassword').value.trim(),
+    realName: document.getElementById('newRealName').value.trim(),
+    phone: document.getElementById('newPhone').value.trim(),
+    role: document.getElementById('newRole').value
+  };
+  if (!body.username || !body.password) { toast('请填写账号和密码', 'error'); return; }
+  try {
+    const res = await apiPost('/api/admin/users', body);
+    if (res.success) { toast('用户添加成功！ID: ' + res.userId, 'success'); loadAdminUsers(); }
+    else { toast(res.error || '添加失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+function showEditUserForm(userId, username, realName, phone) {
+  const area = document.getElementById('addUserArea');
+  if (area.innerHTML) { area.innerHTML = ''; return; }
+  area.innerHTML = '<div class="card" style="background:#f8fafc;margin-bottom:14px;padding:18px">'
+    + '<div class="section-title">编辑用户 #' + userId + '</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
+    + '<div class="form-group"><label>账号</label><input class="form-input" id="editUsername" value="'+username+'"></div>'
+    + '<div class="form-group"><label>密码（留空不修改）</label><input class="form-input" id="editUserPass" type="password" placeholder="留空不修改"></div>'
+    + '<div class="form-group"><label>姓名</label><input class="form-input" id="editUserRealName" value="'+realName+'"></div>'
+    + '<div class="form-group"><label>电话</label><input class="form-input" id="editUserPhone" value="'+phone+'"></div>'
+    + '</div>'
+    + '<div style="margin-top:10px"><button class="btn btn-success btn-sm" onclick="editUser('+userId+')">✅ 保存修改</button>'
+    + '<button class="btn btn-ghost btn-sm" style="margin-left:8px" onclick="document.getElementById(\'addUserArea\').innerHTML=\'\'">取消</button></div></div>';
+}
+
+async function editUser(userId) {
+  const body = {
+    action: 'edit',
+    userId: userId,
+    username: document.getElementById('editUsername').value.trim(),
+    password: document.getElementById('editUserPass').value.trim(),
+    realName: document.getElementById('editUserRealName').value.trim(),
+    phone: document.getElementById('editUserPhone').value.trim()
+  };
+  try {
+    const res = await apiPost('/api/admin/users', body);
+    if (res.success) { toast('用户信息已更新', 'success'); loadAdminUsers(); }
+    else { toast(res.error || '更新失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function deleteUser(id, name) {
+  const ok = await confirmModal('删除用户', '确定要删除用户 "' + name + '" 吗？该用户的技师档案也会被一并删除，此操作不可恢复。');
+  if (!ok) return;
+  try {
+    const res = await apiPost('/api/admin/users', { action:'delete', userId:id });
+    if (res.success) { toast('已删除用户: ' + name, 'success'); loadAdminUsers(); }
+    else { toast(res.error || '删除失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function toggleUser(id, action) {
+  const ok = await confirmModal(action+'用户', '确定要'+action+'该用户吗？');
+  if (!ok) return;
+  try {
+    const res = await apiPost('/api/admin/users', { action:'toggle', userId:id });
+    if (res.success) { toast('已'+action, 'success'); loadAdminUsers(); }
+    else { toast(res.error || '操作失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+function showCreateTechForm(userId, realName) {
+  const area = document.getElementById('addUserArea');
+  if (area.innerHTML) { area.innerHTML = ''; return; }
+  area.innerHTML = '<div class="card" style="background:#f8fafc;margin-bottom:14px;padding:18px">'
+    + '<div class="section-title">为「' + esc(realName) + '」创建技师档案</div>'
+    + '<div class="form-group"><label>擅长项目（多个用逗号分隔）</label><input class="form-input" id="techGoodAt" placeholder="如：普通洗澡,精洗护理,标准造型"></div>'
+    + '<div style="margin-top:10px"><button class="btn btn-success btn-sm" onclick="createTechProfile('+userId+')">✅ 确认创建</button> '
+    + '<button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'addUserArea\').innerHTML=\'\'">取消</button></div></div>';
+}
+
+async function createTechProfile(userId) {
+  const goodAt = document.getElementById('techGoodAt').value.trim();
+  try {
+    const res = await apiPost('/api/admin/users', { action:'createTechProfile', userId:userId, goodAt:goodAt });
+    if (res.success) { toast('技师档案创建成功！', 'success'); loadAdminUsers(); }
+    else { toast(res.error || '创建失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function loadAdminTypes() {
+  const c = document.getElementById('adminContent');
+  try {
+    const types = await apiGet('/api/admin/types', true);
+    if (!Array.isArray(types)) { c.innerHTML = '<div class="empty-state"><p>加载失败，请刷新重试</p></div>'; return; }
+  let html = '<div class="section-title">分类管理</div>'
+    + '<div style="margin-bottom:14px"><button class="btn btn-primary btn-sm" onclick="showAddTypeForm()">➕ 添加分类</button></div>'
+    + '<div id="addTypeArea"></div>'
+    + '<div class="table-wrapper"><table><thead><tr><th>编号</th><th>名称</th><th>描述</th><th>操作</th></tr></thead><tbody>';
+  types.forEach(t => {
+    html += '<tr><td>' + t.typeId + '</td><td><strong>' + esc(t.typeName) + '</strong></td><td>' + esc(t.typeDesc) + '</td>'
+      + '<td style="white-space:nowrap">'
+      + '<button class="btn btn-warning btn-sm" onclick="showEditTypeForm('+t.typeId+',\''+esc(t.typeName)+'\',\''+esc(t.typeDesc)+'\')">编辑</button> '
+      + '<button class="btn btn-danger btn-sm" onclick="deleteType('+t.typeId+',\''+esc(t.typeName)+'\')">删除</button></td></tr>';
+  });
+  html += '</tbody></table></div>';
+  c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="empty-state"><p>⚠️ 加载失败，请刷新重试</p></div>'; }
+}
+
+function showAddTypeForm() {
+  const area = document.getElementById('addTypeArea');
+  if (area.innerHTML) { area.innerHTML = ''; return; }
+  area.innerHTML = '<div class="card" style="background:#f8fafc;margin-bottom:14px;padding:18px"><div class="section-title">添加分类</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
+    + '<div class="form-group"><label>分类名称 *</label><input class="form-input" id="newTypeName" placeholder="如：基础洗护"></div>'
+    + '<div class="form-group"><label>描述</label><input class="form-input" id="newTypeDesc" placeholder="分类描述"></div></div>'
+    + '<button class="btn btn-success btn-sm" onclick="addType()">✅ 确认添加</button> '
+    + '<button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'addTypeArea\').innerHTML=\'\'">取消</button></div>';
+}
+
+async function addType() {
+  const body = { action:'add', typeName:document.getElementById('newTypeName').value.trim(), typeDesc:document.getElementById('newTypeDesc').value.trim() };
+  if (!body.typeName) { toast('请填写分类名称', 'error'); return; }
+  try {
+    const res = await apiPost('/api/admin/types', body);
+    if (res.success) { toast('分类添加成功', 'success'); loadAdminTypes(); }
+    else { toast(res.error || '添加失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+function showEditTypeForm(id, name, desc) {
+  const area = document.getElementById('addTypeArea');
+  area.innerHTML = '<div class="card" style="background:#f8fafc;margin-bottom:14px;padding:18px"><div class="section-title">编辑分类</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
+    + '<div class="form-group"><label>分类名称 *</label><input class="form-input" id="editTypeName" value="'+name+'"></div>'
+    + '<div class="form-group"><label>描述</label><input class="form-input" id="editTypeDesc" value="'+desc+'"></div></div>'
+    + '<button class="btn btn-success btn-sm" onclick="editType('+id+')">✅ 保存修改</button> '
+    + '<button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'addTypeArea\').innerHTML=\'\'">取消</button></div>';
+}
+
+async function editType(id) {
+  const body = { action:'edit', typeId:id, typeName:document.getElementById('editTypeName').value.trim(), typeDesc:document.getElementById('editTypeDesc').value.trim() };
+  if (!body.typeName) { toast('请填写分类名称', 'error'); return; }
+  try {
+    const res = await apiPost('/api/admin/types', body);
+    if (res.success) { toast('分类已更新', 'success'); loadAdminTypes(); }
+    else { toast(res.error || '更新失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function deleteType(id, name) {
+  const ok = await confirmModal('删除分类', '确定要删除分类 "' + name + '" 吗？');
+  if (!ok) return;
+  try {
+    const res = await apiPost('/api/admin/types', { action:'delete', typeId:id });
+    if (res.success) { toast('已删除分类', 'success'); loadAdminTypes(); }
+    else { toast(res.error || '删除失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function loadAdminItems() {
+  const c = document.getElementById('adminContent');
+  try {
+    const [items, types] = await Promise.all([apiGet('/api/admin/items', true), apiGet('/api/admin/types', true)]);
+    if (!Array.isArray(items)) { c.innerHTML = '<div class="empty-state"><p>加载失败，请刷新重试</p></div>'; return; }
+  let html = '<div class="section-title">项目管理</div>'
+    + '<div style="margin-bottom:14px"><button class="btn btn-primary btn-sm" onclick="showAddItemForm()">➕ 添加项目</button></div>'
+    + '<div id="addItemArea"></div>'
+    + '<div class="table-wrapper"><table><thead><tr><th>编号</th><th>分类</th><th>名称</th><th>价格</th><th>时长</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+  items.forEach(i => {
+    html += '<tr><td>' + i.itemId + '</td><td>' + esc(i.typeName) + '</td><td>' + esc(i.itemName) + '</td>'
+      + '<td style="font-weight:700;color:var(--danger)">¥' + i.price + '</td><td>' + i.serviceTime + '分钟</td>'
+      + '<td><span class="badge ' + (i.isOnSale?'badge-completed':'badge-cancelled') + '">' + (i.isOnSale?'上架':'下架') + '</span></td>'
+      + '<td style="white-space:nowrap">'
+      + '<button class="btn btn-warning btn-sm" onclick="showEditItemForm('+i.itemId+',\''+esc(i.itemName)+'\','+i.typeId+','+i.price+','+i.serviceTime+')">编辑</button> '
+      + '<button class="btn '+(i.isOnSale?'btn-ghost':'btn-success')+' btn-sm" onclick="toggleItem('+i.itemId+')">'+(i.isOnSale?'下架':'上架')+'</button> '
+      + '<button class="btn btn-danger btn-sm" onclick="deleteItem('+i.itemId+',\''+esc(i.itemName)+'\')">删除</button></td></tr>';
+  });
+  html += '</tbody></table></div>';
+  // Store types for forms
+  window._serviceTypes = types;
+  c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="empty-state"><p>⚠️ 加载失败，请刷新重试</p></div>'; }
+}
+
+function typeOptions(selectedId) {
+  const types = window._serviceTypes || [];
+  let opts = '';
+  types.forEach(t => { opts += '<option value="'+t.typeId+'"'+(t.typeId==selectedId?' selected':'')+'>'+esc(t.typeName)+'</option>'; });
+  return opts;
+}
+
+function showAddItemForm() {
+  const area = document.getElementById('addItemArea');
+  if (area.innerHTML) { area.innerHTML = ''; return; }
+  area.innerHTML = '<div class="card" style="background:#f8fafc;margin-bottom:14px;padding:18px"><div class="section-title">添加项目</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px">'
+    + '<div class="form-group"><label>分类 *</label><select class="form-input" id="newItemType">'+typeOptions()+'</select></div>'
+    + '<div class="form-group"><label>名称 *</label><input class="form-input" id="newItemName" placeholder="项目名称"></div>'
+    + '<div class="form-group"><label>价格 *</label><input class="form-input" id="newItemPrice" type="number" placeholder="0"></div>'
+    + '<div class="form-group"><label>时长(分钟) *</label><input class="form-input" id="newItemTime" type="number" placeholder="60"></div></div>'
+    + '<button class="btn btn-success btn-sm" onclick="addItem()">✅ 确认添加</button> '
+    + '<button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'addItemArea\').innerHTML=\'\'">取消</button></div>';
+}
+
+async function addItem() {
+  const body = { action:'add', typeId:document.getElementById('newItemType').value, itemName:document.getElementById('newItemName').value.trim(),
+    price:document.getElementById('newItemPrice').value, serviceTime:document.getElementById('newItemTime').value };
+  if (!body.itemName) { toast('请填写项目名称', 'error'); return; }
+  try {
+    const res = await apiPost('/api/admin/items', body);
+    if (res.success) { toast('项目添加成功', 'success'); loadAdminItems(); }
+    else { toast(res.error || '添加失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+function showEditItemForm(id, name, typeId, price, time) {
+  const area = document.getElementById('addItemArea');
+  area.innerHTML = '<div class="card" style="background:#f8fafc;margin-bottom:14px;padding:18px"><div class="section-title">编辑项目</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px">'
+    + '<div class="form-group"><label>分类</label><select class="form-input" id="editItemType">'+typeOptions(typeId)+'</select></div>'
+    + '<div class="form-group"><label>名称</label><input class="form-input" id="editItemName" value="'+name+'"></div>'
+    + '<div class="form-group"><label>价格</label><input class="form-input" id="editItemPrice" type="number" value="'+price+'"></div>'
+    + '<div class="form-group"><label>时长(分钟)</label><input class="form-input" id="editItemTime" type="number" value="'+time+'"></div></div>'
+    + '<button class="btn btn-success btn-sm" onclick="editItem('+id+')">✅ 保存修改</button> '
+    + '<button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'addItemArea\').innerHTML=\'\'">取消</button></div>';
+}
+
+async function editItem(id) {
+  const body = { action:'edit', itemId:id, typeId:document.getElementById('editItemType').value, itemName:document.getElementById('editItemName').value.trim(),
+    price:document.getElementById('editItemPrice').value, serviceTime:document.getElementById('editItemTime').value };
+  if (!body.itemName) { toast('请填写项目名称', 'error'); return; }
+  try {
+    const res = await apiPost('/api/admin/items', body);
+    if (res.success) { toast('项目已更新', 'success'); loadAdminItems(); }
+    else { toast(res.error || '更新失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function toggleItem(id) {
+  try {
+    const res = await apiPost('/api/admin/items', { action:'toggle', itemId:id });
+    if (res.success) { toast('状态已切换', 'success'); loadAdminItems(); }
+    else { toast(res.error || '操作失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function deleteItem(id, name) {
+  const ok = await confirmModal('删除项目', '确定要删除项目 "' + name + '" 吗？');
+  if (!ok) return;
+  try {
+    const res = await apiPost('/api/admin/items', { action:'delete', itemId:id });
+    if (res.success) { toast('已删除项目', 'success'); loadAdminItems(); }
+    else { toast(res.error || '删除失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function loadAdminTechs() {
+  const c = document.getElementById('adminContent');
+  try {
+    const techs = await apiGet('/api/admin/technicians', true);
+    if (!Array.isArray(techs)) { c.innerHTML = '<div class="empty-state"><p>加载失败，请刷新重试</p></div>'; return; }
+  let html = '<div class="section-title">技师管理</div>'
+    + '<div style="margin-bottom:14px"><button class="btn btn-primary btn-sm" onclick="showAddTechForm()">➕ 添加技师</button></div>'
+    + '<div id="addTechArea"></div>'
+    + '<div class="table-wrapper"><table><thead><tr><th>编号</th><th>姓名</th><th>擅长</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+  techs.forEach(t => {
+    const isOnDuty = t.workStatus === 'ON_DUTY';
+    html += '<tr><td>' + t.techId + '</td><td>' + esc(t.name) + '</td><td>' + esc(t.goodAt) + '</td>'
+      + '<td><span class="badge ' + (isOnDuty?'badge-completed':'badge-cancelled') + '">' + (isOnDuty?'在岗':'离岗') + '</span></td>'
+      + '<td style="white-space:nowrap">'
+      + '<button class="btn btn-warning btn-sm" onclick="showEditTechForm('+t.techId+',\''+esc(t.goodAt)+'\',\''+esc(t.workStatus)+'\')">编辑</button> '
+      + '<button class="btn btn-danger btn-sm" onclick="deleteTech('+t.techId+',\''+esc(t.name)+'\')">删除</button></td></tr>';
+  });
+  html += '</tbody></table></div>';
+  c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="empty-state"><p>⚠️ 加载失败，请刷新重试</p></div>'; }
+}
+
+function showAddTechForm() {
+  const area = document.getElementById('addTechArea');
+  if (area.innerHTML) { area.innerHTML = ''; return; }
+  area.innerHTML = '<div class="card" style="background:#f8fafc;margin-bottom:14px;padding:18px"><div class="section-title">添加技师</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">'
+    + '<div class="form-group"><label>账号 *</label><input class="form-input" id="newTechUser" placeholder="登录账号"></div>'
+    + '<div class="form-group"><label>密码 *</label><input class="form-input" id="newTechPass" type="password" placeholder="登录密码"></div>'
+    + '<div class="form-group"><label>姓名</label><input class="form-input" id="newTechName" placeholder="真实姓名"></div>'
+    + '<div class="form-group"><label>电话</label><input class="form-input" id="newTechPhone" placeholder="联系电话"></div>'
+    + '<div class="form-group"><label>擅长项目</label><input class="form-input" id="newTechGoodAt" placeholder="如：普通洗澡,精洗护理"></div></div>'
+    + '<div style="margin-top:10px"><button class="btn btn-success btn-sm" onclick="addTech()">✅ 确认添加</button> '
+    + '<button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'addTechArea\').innerHTML=\'\'">取消</button></div></div>';
+}
+
+async function addTech() {
+  const body = { action:'add', username:document.getElementById('newTechUser').value.trim(), password:document.getElementById('newTechPass').value.trim(),
+    realName:document.getElementById('newTechName').value.trim(), phone:document.getElementById('newTechPhone').value.trim(),
+    goodAt:document.getElementById('newTechGoodAt').value.trim() };
+  if (!body.username || !body.password) { toast('请填写账号和密码', 'error'); return; }
+  try {
+    const res = await apiPost('/api/admin/technicians', body);
+    if (res.success) { toast('技师添加成功', 'success'); loadAdminTechs(); }
+    else { toast(res.error || '添加失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+function showEditTechForm(id, goodAt, status) {
+  const area = document.getElementById('addTechArea');
+  area.innerHTML = '<div class="card" style="background:#f8fafc;margin-bottom:14px;padding:18px"><div class="section-title">编辑技师</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
+    + '<div class="form-group"><label>擅长项目</label><input class="form-input" id="editTechGoodAt" value="'+goodAt+'"></div>'
+    + '<div class="form-group"><label>状态</label><select class="form-input" id="editTechStatus">'
+    + '<option value="ON_DUTY"'+(status==='ON_DUTY'?' selected':'')+'>在岗</option>'
+    + '<option value="OFF_DUTY"'+(status==='OFF_DUTY'?' selected':'')+'>离岗</option></select></div></div>'
+    + '<div style="margin-top:10px"><button class="btn btn-success btn-sm" onclick="editTech('+id+')">✅ 保存修改</button> '
+    + '<button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'addTechArea\').innerHTML=\'\'">取消</button></div></div>';
+}
+
+async function editTech(id) {
+  const body = { action:'edit', techId:id, goodAt:document.getElementById('editTechGoodAt').value.trim(), workStatus:document.getElementById('editTechStatus').value };
+  try {
+    const res = await apiPost('/api/admin/technicians', body);
+    if (res.success) { toast('技师信息已更新', 'success'); loadAdminTechs(); }
+    else { toast(res.error || '更新失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function deleteTech(id, name) {
+  const ok = await confirmModal('删除技师', '确定要删除技师 "' + name + '" 吗？');
+  if (!ok) return;
+  try {
+    const res = await apiPost('/api/admin/technicians', { action:'delete', techId:id });
+    if (res.success) { toast('已删除技师', 'success'); loadAdminTechs(); }
+    else { toast(res.error || '删除失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function loadAllOrders() {
+  const c = document.getElementById('adminContent');
+  try {
+    const orders = await apiGet('/api/admin/orders');
+    if (!Array.isArray(orders)) { c.innerHTML = '<div class="empty-state"><p>加载失败，请刷新重试</p></div>'; return; }
+    if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon">📋</div><p>暂无订单</p></div>'; return; }
+  let html = '<div class="section-title">订单管理 <span style="font-weight:400;font-size:0.82em;color:var(--text-secondary)">（可修改状态/删除）</span></div>'
+    + '<div class="table-wrapper"><table><thead><tr><th>ID</th><th>宠主</th><th>技师</th><th>项目</th><th>日期</th><th>时段</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+  orders.forEach(o => {
+    html += '<tr><td>#' + o.orderId + '</td><td>' + esc(o.userName) + '</td><td>' + esc(o.techName) + '</td><td>' + esc(o.itemName) + '</td><td>' + o.appointDate + '</td><td>' + o.timeSlot + '</td>'
+      + '<td><span class="' + badgeClass(o.orderStatus) + '">' + statusIcon(o.orderStatus) + ' ' + o.statusName + '</span></td>'
+      + '<td style="white-space:nowrap">'
+      + '<select class="form-input" style="padding:4px 8px;font-size:0.78em;width:auto;display:inline-block;vertical-align:middle" id="status_' + o.orderId + '">'
+      + '<option value="PENDING"' + (o.orderStatus==='PENDING'?' selected':'') + '>待接单</option>'
+      + '<option value="IN_SERVICE"' + (o.orderStatus==='IN_SERVICE'?' selected':'') + '>服务中</option>'
+      + '<option value="COMPLETED"' + (o.orderStatus==='COMPLETED'?' selected':'') + '>已完成</option>'
+      + '<option value="CANCELLED"' + (o.orderStatus==='CANCELLED'?' selected':'') + '>已取消</option>'
+      + '</select> '
+      + '<button class="btn btn-primary btn-sm" onclick="changeOrderStatus(' + o.orderId + ')">修改</button> '
+      + '<button class="btn btn-danger btn-sm" onclick="deleteOrder(' + o.orderId + ')">删除</button>'
+      + '</td></tr>';
+  });
+  html += '</tbody></table></div>';
+  c.innerHTML = html;
+  } catch(e) { c.innerHTML = '<div class="empty-state"><p>⚠️ 加载失败，请刷新重试</p></div>'; }
+}
+
+async function changeOrderStatus(orderId) {
+  const sel = document.getElementById('status_' + orderId);
+  if (!sel) return;
+  const newStatus = sel.value;
+  try {
+    const res = await apiPost('/api/admin/orders', { action:'updateStatus', orderId:orderId, newStatus:newStatus });
+    if (res.success) { toast('订单状态已更新', 'success'); loadAllOrders(); }
+    else { toast(res.error || '更新失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function deleteOrder(orderId) {
+  const ok = await confirmModal('删除订单', '确定要删除该订单吗？此操作不可恢复。');
+  if (!ok) return;
+  try {
+    const res = await apiPost('/api/admin/orders', { action:'delete', orderId:orderId });
+    if (res.success) { toast('已删除订单', 'success'); loadAllOrders(); }
+    else { toast(res.error || '删除失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+// Enter key support
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Enter' && !document.getElementById('authPage').classList.contains('hidden')) {
+    if (!document.getElementById('loginForm').classList.contains('hidden')) doLogin();
+    else doRegister();
+  }
+});
+
+// ===== 修改密码 =====
+function showChangePassword() {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.id = 'changePasswordModal';
+  overlay.innerHTML = '<div class="modal-box" style="max-width:400px">'
+    + '<h3>🔒 修改密码</h3>'
+    + '<div class="form-group" style="margin-top:14px"><label>原密码</label><input class="form-input" id="cpOldPass" type="password" placeholder="请输入原密码"></div>'
+    + '<div class="form-group"><label>新密码</label><input class="form-input" id="cpNewPass" type="password" placeholder="请输入新密码"></div>'
+    + '<div class="form-group"><label>确认新密码</label><input class="form-input" id="cpConfirmPass" type="password" placeholder="请再次输入新密码"></div>'
+    + '<div class="modal-actions" style="margin-top:16px"><button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'changePasswordModal\').remove()">取消</button><button class="btn btn-primary btn-sm" onclick="doChangePassword()">确认修改</button></div>'
+    + '</div>';
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+}
+
+async function doChangePassword() {
+  const oldPass = document.getElementById('cpOldPass').value.trim();
+  const newPass = document.getElementById('cpNewPass').value.trim();
+  const confirmPass = document.getElementById('cpConfirmPass').value.trim();
+  if (!oldPass || !newPass || !confirmPass) { toast('请填写完整', 'error'); return; }
+  if (newPass !== confirmPass) { toast('两次输入的新密码不一致', 'error'); return; }
+  try {
+    const res = await fetch('/api/changepassword', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ userId: currentUser.userId, oldPassword: oldPass, newPassword: newPass }) });
+    const data = await res.json();
+    if (data.success) { toast('密码修改成功！', 'success'); document.getElementById('changePasswordModal').remove(); }
+    else { toast(data.error || '修改失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+// ===== 管理员重置用户密码 =====
+function showAdminResetPassword(targetUserId, username) {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.id = 'adminResetPasswordModal';
+  overlay.innerHTML = '<div class="modal-box" style="max-width:400px">'
+    + '<h3>🔑 重置用户密码</h3>'
+    + '<p style="margin:8px 0 14px;font-size:0.88em;color:var(--text-secondary)">为用户「' + username + '」设置新密码</p>'
+    + '<div class="form-group"><label>新密码</label><input class="form-input" id="arpNewPass" type="password" placeholder="请输入新密码"></div>'
+    + '<div class="form-group"><label>确认新密码</label><input class="form-input" id="arpConfirmPass" type="password" placeholder="请再次输入新密码"></div>'
+    + '<div class="modal-actions" style="margin-top:16px"><button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'adminResetPasswordModal\').remove()">取消</button><button class="btn btn-primary btn-sm" onclick="doAdminResetPassword('+targetUserId+')">确认重置</button></div>'
+    + '</div>';
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+}
+
+async function doAdminResetPassword(targetUserId) {
+  const newPass = document.getElementById('arpNewPass').value.trim();
+  const confirmPass = document.getElementById('arpConfirmPass').value.trim();
+  if (!newPass || !confirmPass) { toast('请填写完整', 'error'); return; }
+  if (newPass !== confirmPass) { toast('两次输入的新密码不一致', 'error'); return; }
+  try {
+    const res = await fetch('/api/changepassword', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'adminReset', adminUserId: currentUser.userId, targetUserId: targetUserId, newPassword: newPass }) });
+    const data = await res.json();
+    if (data.success) { toast('密码重置成功！', 'success'); document.getElementById('adminResetPasswordModal').remove(); }
+    else { toast(data.error || '重置失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+</script>
+</body>
+</html>
