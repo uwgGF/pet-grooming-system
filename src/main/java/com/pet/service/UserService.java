@@ -8,6 +8,7 @@ import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.support.MsgUtils;
 import com.pet.support.PasswordHasher;
+import com.pet.support.PasswordPolicy;
 import java.util.List;
 import static com.pet.support.MsgUtils.*;
 
@@ -24,9 +25,8 @@ public class UserService {
     /** 密码一律经这里哈希，业务层不出现明文落库 */
     private final PasswordHasher passwordHasher;
 
-    /** 与建表语句保持一致的长度上限（users 表 varchar(50)/(64)/(50)/(20)） */
+    /** 与建表语句保持一致的长度上限（users 表 varchar(50)/(50)/(20)），密码长度见 PasswordPolicy */
     private static final int USERNAME_MAX = 50;
-    private static final int PASSWORD_MAX = 64;
     private static final int NAME_MAX = 50;
 
     public UserService(DataStore dataStore, PasswordHasher passwordHasher) {
@@ -52,8 +52,10 @@ public class UserService {
             System.out.println(error("  账号最多 " + USERNAME_MAX + " 个字符"));
             return null;
         }
-        if (password.length() > PASSWORD_MAX) {
-            System.out.println(error("  密码最多 " + PASSWORD_MAX + " 位"));
+        // 复杂度规则与控制器层同源：即使有人绕过接口层直接调 service，这里也拦得住
+        String passwordRuleViolation = PasswordPolicy.validate(password);
+        if (passwordRuleViolation != null) {
+            System.out.println(error("  " + passwordRuleViolation));
             return null;
         }
         if (realName != null && realName.trim().length() > NAME_MAX) {
@@ -168,6 +170,11 @@ public class UserService {
             System.out.println(error("  新密码不能为空"));
             return false;
         }
+        String passwordRuleViolation = PasswordPolicy.validate(newPassword);
+        if (passwordRuleViolation != null) {
+            System.out.println(error("  " + passwordRuleViolation));
+            return false;
+        }
         user.setPassword(passwordHasher.encode(newPassword));
         dataStore.updateUser(user);
         System.out.println(success("  密码修改成功，请牢记新密码"));
@@ -183,6 +190,11 @@ public class UserService {
         }
         if (newPassword == null || newPassword.trim().isEmpty()) {
             System.out.println(error("  新密码不能为空"));
+            return false;
+        }
+        String passwordRuleViolation = PasswordPolicy.validate(newPassword);
+        if (passwordRuleViolation != null) {
+            System.out.println(error("  " + passwordRuleViolation));
             return false;
         }
         user.setPassword(passwordHasher.encode(newPassword));

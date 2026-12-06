@@ -6,6 +6,7 @@ import com.pet.entity.User;
 import com.pet.service.UserService;
 import com.pet.support.CaptchaStore;
 import com.pet.support.PasswordHasher;
+import com.pet.support.PasswordPolicy;
 import com.pet.support.TokenStore;
 import com.pet.support.Validators;
 import jakarta.validation.Valid;
@@ -127,11 +128,10 @@ public class AuthController {
         if (username.trim().length() > 50) {
             throw ApiException.badRequest("账号最多 50 个字符");
         }
-        if (password == null || password.length() < 6) {
-            throw ApiException.badRequest("密码至少 6 位");
-        }
-        if (password.length() > 64) {
-            throw ApiException.badRequest("密码最多 64 位");
+        // 密码复杂度统一由 PasswordPolicy 判定，规则一处维护
+        String passwordRuleViolation = PasswordPolicy.validate(password);
+        if (passwordRuleViolation != null) {
+            throw ApiException.badRequest(passwordRuleViolation);
         }
         if (realName == null || realName.trim().isEmpty()) {
             throw ApiException.badRequest("请填写姓名");
@@ -191,11 +191,9 @@ public class AuthController {
         if (newPassword == null || newPassword.isBlank()) {
             throw ApiException.badRequest("新密码不能为空");
         }
-        if (newPassword.length() < 6) {
-            throw ApiException.badRequest("新密码至少 6 位");
-        }
-        if (newPassword.length() > 64) {
-            throw ApiException.badRequest("新密码最多 64 位");
+        String passwordRuleViolation = PasswordPolicy.validate(newPassword);
+        if (passwordRuleViolation != null) {
+            throw ApiException.badRequest(passwordRuleViolation);
         }
 
         TokenStore.Session session = AuthContext.require();

@@ -5,6 +5,7 @@ import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.service.UserService;
 import com.pet.support.PasswordHasher;
+import com.pet.support.PasswordPolicy;
 import com.pet.support.TokenStore;
 import com.pet.support.Validators;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -90,11 +91,9 @@ public class AdminUserController {
         if (Validators.tooLong(username, 50)) {
             throw ApiException.badRequest("账号最多 50 个字符");
         }
-        if (password.trim().length() < 6) {
-            throw ApiException.badRequest("密码至少 6 位");
-        }
-        if (Validators.tooLong(password, 64)) {
-            throw ApiException.badRequest("密码最多 64 位");
+        String passwordRuleViolation = PasswordPolicy.validate(password);
+        if (passwordRuleViolation != null) {
+            throw ApiException.badRequest(passwordRuleViolation);
         }
         if (Validators.tooLong(body.str("realName", ""), 50)) {
             throw ApiException.badRequest("姓名最多 50 个字符");
@@ -179,6 +178,10 @@ public class AdminUserController {
         String password = body.str("password");
         if (password != null && !password.isBlank()) {
             // 后台改密码同样走哈希，否则这里会成为绕过加密的入口
+            String passwordRuleViolation = PasswordPolicy.validate(password);
+            if (passwordRuleViolation != null) {
+                throw ApiException.badRequest(passwordRuleViolation);
+            }
             target.setPassword(passwordHasher.encode(password));
             // 管理员重置密码后强制该用户重新登录
             tokenStore.revokeAll(userId);

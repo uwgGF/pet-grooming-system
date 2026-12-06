@@ -6,6 +6,7 @@ import com.pet.entity.ServiceType;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.support.PasswordHasher;
+import com.pet.support.PasswordPolicy;
 import com.pet.support.Validators;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -234,11 +235,9 @@ public class AdminCatalogController {
             if (Validators.tooLong(username, 50)) {
                 throw ApiException.badRequest("账号最多 50 个字符");
             }
-            if (password.trim().length() < 6) {
-                throw ApiException.badRequest("密码至少 6 位");
-            }
-            if (Validators.tooLong(password, 64)) {
-                throw ApiException.badRequest("密码最多 64 位");
+            String passwordRuleViolation = PasswordPolicy.validate(password);
+            if (passwordRuleViolation != null) {
+                throw ApiException.badRequest(passwordRuleViolation);
             }
             String techName = body.str("realName", "").trim();
             if (techName.isEmpty()) {

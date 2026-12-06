@@ -152,6 +152,35 @@ body {
 .form-input:hover { border-color: #c0c4cc; }
 .form-input:focus { border-color: var(--primary); }
 .form-input::placeholder { color: var(--text-placeholder); }
+
+/* ===== 密码复杂度实时提示 ===== */
+.pwd-rules {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 12px;
+  margin-top: 8px;
+  padding: 9px 11px;
+  background: #fafbfc;
+  border: 1px solid var(--border-lighter);
+  border-radius: var(--radius);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pwd-rule { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.pwd-rule.full { grid-column: 1 / -1; }
+.pwd-dot {
+  flex: 0 0 auto;
+  width: 12px; height: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 9px;
+  line-height: 1;
+}
+.pwd-rule.ok { color: var(--success); }
+.pwd-rule.ok .pwd-dot { background: var(--success); border-color: var(--success); color: #fff; }
+.pwd-rule.bad { color: var(--danger); }
+.pwd-rule.bad .pwd-dot { border-color: var(--danger); }
 .has-icon .form-input { padding-left: 12px; }
 
 /* 图形验证码：输入框与图片同高并排，图片点一下换一张 */
@@ -534,7 +563,10 @@ tbody tr:last-child td { border-bottom: none; }
       </div>
       <div id="registerForm" class="hidden">
         <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regUser" placeholder="请输入账号"></div></div>
-        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regPass" type="password" placeholder="请输入密码"></div></div>
+        <div class="form-group">
+          <div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regPass" type="password" autocomplete="new-password" placeholder="设置登录密码" oninput="renderPwdRules('regPwdRules', this.value)"></div>
+          <div class="pwd-rules" id="regPwdRules"></div>
+        </div>
         <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regName" placeholder="请输入真实姓名"></div></div>
         <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regPhone" placeholder="请输入联系电话"></div></div>
         <div class="form-group captcha-group">
@@ -688,6 +720,11 @@ function showTab(tab) {
   document.getElementById('loginForm').classList.toggle('hidden', tab !== 'login');
   document.getElementById('registerForm').classList.toggle('hidden', tab !== 'register');
   document.getElementById('authMsg').innerHTML = '';
+  // 切到注册页时按框里的现有内容同步一次规则状态（可能是上次没输完的）
+  if (tab === 'register') {
+    const el = document.getElementById('regPass');
+    renderPwdRules('regPwdRules', el ? el.value : '');
+  }
   refreshCaptcha(tab);   // 切换标签页换一张，避免沿用上一张已消费的码
 }
 
@@ -740,6 +777,53 @@ async function doLogin() {
   } catch(e) { toast('网络错误，请检查服务是否启动', 'error'); refreshCaptcha('login'); }
 }
 
+/* ===== 密码复杂度：与后端 com.pet.support.PasswordPolicy 保持同一条规则 ===== */
+const PWD_MIN = 8, PWD_MAX = 20;
+const PWD_SYMBOL_RE = /[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]/;
+
+function pwdRuleItems(pwd) {
+  return [
+    { text: '长度 ' + PWD_MIN + '-' + PWD_MAX + ' 位', ok: pwd.length >= PWD_MIN && pwd.length <= PWD_MAX },
+    { text: '包含字母', ok: /[A-Za-z]/.test(pwd) },
+    { text: '包含数字', ok: /[0-9]/.test(pwd) },
+    { text: '包含符号', ok: PWD_SYMBOL_RE.test(pwd) }
+  ];
+}
+
+/** 返回第一条不满足的规则，合规返回 null（措辞与后端逐字一致） */
+function passwordIssue(pwd) {
+  if (!pwd) return '请输入密码';
+  if (pwd.length < PWD_MIN) return '密码至少 ' + PWD_MIN + ' 位';
+  if (pwd.length > PWD_MAX) return '密码最多 ' + PWD_MAX + ' 位';
+  if (/[^\x21-\x7E]/.test(pwd)) return '密码只能使用英文、数字和英文符号，不能含空格或中文';
+  if (!/[A-Za-z]/.test(pwd)) return '密码需包含至少 1 个字母';
+  if (!/[0-9]/.test(pwd)) return '密码需包含至少 1 个数字';
+  if (!PWD_SYMBOL_RE.test(pwd)) return '密码需包含至少 1 个符号，例如 ! @ # _ -';
+  return null;
+}
+
+/** 边输入边标：满足的转绿，不满足的标红，还没输入时全灰 */
+function renderPwdRules(boxId, pwd) {
+  const box = document.getElementById(boxId);
+  if (!box) return;
+  let html = pwdRuleItems(pwd).map(it => {
+    const cls = pwd ? (it.ok ? 'ok' : 'bad') : '';
+    const mark = pwd && it.ok ? '✓' : '';
+    return '<div class="pwd-rule ' + cls + '"><span class="pwd-dot">' + mark + '</span>' + it.text + '</div>';
+  }).join('');
+  if (pwd && /[^\x21-\x7E]/.test(pwd)) {
+    html += '<div class="pwd-rule bad full"><span class="pwd-dot">!</span>不能包含空格或中文</div>';
+  }
+  box.innerHTML = html;
+}
+
+/** 提交前拦截：不合规就 toast 出具体原因，不发请求 */
+function assertPassword(pwd) {
+  const issue = passwordIssue(pwd);
+  if (issue) { toast(issue, 'error'); return false; }
+  return true;
+}
+
 async function doRegister() {
   const cap = captchaPayload('register');
   const body = {
@@ -751,6 +835,8 @@ async function doRegister() {
     captchaCode: cap.captchaCode
   };
   if (!body.username || !body.password) { toast('请填写必填项', 'error'); return; }
+  // 密码不合规就地拦下，别浪费一次验证码（验证码是一次性的）
+  if (!assertPassword(body.password)) { renderPwdRules('regPwdRules', body.password); return; }
   if (!body.captchaCode) { toast('请输入图形验证码', 'error'); return; }
   try {
     const res = await apiFetch('/api/register', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -1073,7 +1159,7 @@ function showAddUserForm() {
     + '<div class="section-title">添加新用户</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
     + '<div class="form-group"><label>账号 *</label><input class="form-input" id="newUsername" placeholder="登录账号"></div>'
-    + '<div class="form-group"><label>密码 *</label><input class="form-input" id="newPassword" type="password" placeholder="登录密码"></div>'
+    + '<div class="form-group"><label>密码 *</label><input class="form-input" id="newPassword" type="password" autocomplete="new-password" placeholder="登录密码" oninput="renderPwdRules(\'newUserPwdRules\', this.value)"><div class="pwd-rules" id="newUserPwdRules"></div></div>'
     + '<div class="form-group"><label>姓名</label><input class="form-input" id="newRealName" placeholder="真实姓名"></div>'
     + '<div class="form-group"><label>电话</label><input class="form-input" id="newPhone" placeholder="联系电话"></div>'
     + '<div class="form-group"><label>角色</label><select class="form-input" id="newRole">'
@@ -1093,6 +1179,7 @@ async function addUser() {
     role: document.getElementById('newRole').value
   };
   if (!body.username || !body.password) { toast('请填写账号和密码', 'error'); return; }
+  if (!assertPassword(body.password)) { renderPwdRules('newUserPwdRules', body.password); return; }
   try {
     const res = await apiPost('/api/admin/users', body);
     if (res.success) { toast('用户添加成功！ID: ' + res.userId, 'success'); loadAdminUsers(); }
@@ -1107,7 +1194,7 @@ function showEditUserForm(userId, username, realName, phone) {
     + '<div class="section-title">编辑用户 #' + userId + '</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
     + '<div class="form-group"><label>账号</label><input class="form-input" id="editUsername" value="'+username+'"></div>'
-    + '<div class="form-group"><label>密码（留空不修改）</label><input class="form-input" id="editUserPass" type="password" placeholder="留空不修改"></div>'
+    + '<div class="form-group"><label>密码（留空不修改）</label><input class="form-input" id="editUserPass" type="password" autocomplete="new-password" placeholder="留空不修改" oninput="renderPwdRules(\'editUserPwdRules\', this.value)"><div class="pwd-rules" id="editUserPwdRules"></div></div>'
     + '<div class="form-group"><label>姓名</label><input class="form-input" id="editUserRealName" value="'+realName+'"></div>'
     + '<div class="form-group"><label>电话</label><input class="form-input" id="editUserPhone" value="'+phone+'"></div>'
     + '</div>'
@@ -1124,6 +1211,8 @@ async function editUser(userId) {
     realName: document.getElementById('editUserRealName').value.trim(),
     phone: document.getElementById('editUserPhone').value.trim()
   };
+  // 留空表示不改密码；填了就必须合规
+  if (body.password && !assertPassword(body.password)) { renderPwdRules('editUserPwdRules', body.password); return; }
   try {
     const res = await apiPost('/api/admin/users', body);
     if (res.success) { toast('用户信息已更新', 'success'); loadAdminUsers(); }
@@ -1366,7 +1455,7 @@ function showAddTechForm() {
   area.innerHTML = '<div class="card" style="background:#f8fafc;margin-bottom:14px;padding:18px"><div class="section-title">添加技师</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">'
     + '<div class="form-group"><label>账号 *</label><input class="form-input" id="newTechUser" placeholder="登录账号"></div>'
-    + '<div class="form-group"><label>密码 *</label><input class="form-input" id="newTechPass" type="password" placeholder="登录密码"></div>'
+    + '<div class="form-group"><label>密码 *</label><input class="form-input" id="newTechPass" type="password" autocomplete="new-password" placeholder="登录密码" oninput="renderPwdRules(\'newTechPwdRules\', this.value)"><div class="pwd-rules" id="newTechPwdRules"></div></div>'
     + '<div class="form-group"><label>姓名</label><input class="form-input" id="newTechName" placeholder="真实姓名"></div>'
     + '<div class="form-group"><label>电话</label><input class="form-input" id="newTechPhone" placeholder="联系电话"></div>'
     + '<div class="form-group"><label>擅长项目</label><input class="form-input" id="newTechGoodAt" placeholder="如：普通洗澡,精洗护理"></div></div>'
@@ -1379,6 +1468,7 @@ async function addTech() {
     realName:document.getElementById('newTechName').value.trim(), phone:document.getElementById('newTechPhone').value.trim(),
     goodAt:document.getElementById('newTechGoodAt').value.trim() };
   if (!body.username || !body.password) { toast('请填写账号和密码', 'error'); return; }
+  if (!assertPassword(body.password)) { renderPwdRules('newTechPwdRules', body.password); return; }
   try {
     const res = await apiPost('/api/admin/technicians', body);
     if (res.success) { toast('技师添加成功', 'success'); loadAdminTechs(); }
@@ -1481,7 +1571,7 @@ function showChangePassword() {
   overlay.innerHTML = '<div class="modal-box" style="max-width:400px">'
     + '<h3>修改密码</h3>'
     + '<div class="form-group" style="margin-top:14px"><label>原密码</label><input class="form-input" id="cpOldPass" type="password" placeholder="请输入原密码"></div>'
-    + '<div class="form-group"><label>新密码</label><input class="form-input" id="cpNewPass" type="password" placeholder="请输入新密码"></div>'
+    + '<div class="form-group"><label>新密码</label><input class="form-input" id="cpNewPass" type="password" autocomplete="new-password" placeholder="请输入新密码" oninput="renderPwdRules(\'cpPwdRules\', this.value)"><div class="pwd-rules" id="cpPwdRules"></div></div>'
     + '<div class="form-group"><label>确认新密码</label><input class="form-input" id="cpConfirmPass" type="password" placeholder="请再次输入新密码"></div>'
     + '<div class="modal-actions" style="margin-top:16px"><button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'changePasswordModal\').remove()">取消</button><button class="btn btn-primary btn-sm" onclick="doChangePassword()">确认修改</button></div>'
     + '</div>';
@@ -1495,6 +1585,7 @@ async function doChangePassword() {
   const confirmPass = document.getElementById('cpConfirmPass').value.trim();
   if (!oldPass || !newPass || !confirmPass) { toast('请填写完整', 'error'); return; }
   if (newPass !== confirmPass) { toast('两次输入的新密码不一致', 'error'); return; }
+  if (!assertPassword(newPass)) { renderPwdRules('cpPwdRules', newPass); return; }
   try {
     const res = await apiFetch('/api/changepassword', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ oldPassword: oldPass, newPassword: newPass }) });
     const data = await res.json();
@@ -1511,7 +1602,7 @@ function showAdminResetPassword(targetUserId, username) {
   overlay.innerHTML = '<div class="modal-box" style="max-width:400px">'
     + '<h3>重置用户密码</h3>'
     + '<p style="margin:8px 0 14px;font-size:0.88em;color:var(--text-secondary)">为用户「' + username + '」设置新密码</p>'
-    + '<div class="form-group"><label>新密码</label><input class="form-input" id="arpNewPass" type="password" placeholder="请输入新密码"></div>'
+    + '<div class="form-group"><label>新密码</label><input class="form-input" id="arpNewPass" type="password" autocomplete="new-password" placeholder="请输入新密码" oninput="renderPwdRules(\'arpPwdRules\', this.value)"><div class="pwd-rules" id="arpPwdRules"></div></div>'
     + '<div class="form-group"><label>确认新密码</label><input class="form-input" id="arpConfirmPass" type="password" placeholder="请再次输入新密码"></div>'
     + '<div class="modal-actions" style="margin-top:16px"><button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'adminResetPasswordModal\').remove()">取消</button><button class="btn btn-primary btn-sm" onclick="doAdminResetPassword('+targetUserId+')">确认重置</button></div>'
     + '</div>';
@@ -1524,6 +1615,7 @@ async function doAdminResetPassword(targetUserId) {
   const confirmPass = document.getElementById('arpConfirmPass').value.trim();
   if (!newPass || !confirmPass) { toast('请填写完整', 'error'); return; }
   if (newPass !== confirmPass) { toast('两次输入的新密码不一致', 'error'); return; }
+  if (!assertPassword(newPass)) { renderPwdRules('arpPwdRules', newPass); return; }
   try {
     const res = await apiFetch('/api/changepassword', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'adminReset', targetUserId: targetUserId, newPassword: newPass }) });
     const data = await res.json();
