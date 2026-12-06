@@ -72,3 +72,16 @@ CREATE TABLE IF NOT EXISTS service_log (
   total_price DECIMAL(10,2) NOT NULL,
   KEY idx_order (order_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='服务流水表';
+
+-- 图形验证码：登录 / 注册前置校验
+--   存库而非放内存，有两个原因：
+--     1) 一次性消费可以靠 DELETE 的受影响行数原子判定，多实例部署也一致；
+--     2) 过期时间由数据库时钟统一判断，不受各节点机器时间影响。
+CREATE TABLE IF NOT EXISTS captcha (
+  captcha_id CHAR(36)  NOT NULL PRIMARY KEY COMMENT '验证码标识，随图片一起返回给前端',
+  code       CHAR(4)   NOT NULL COMMENT '4 位答案，校验时不区分大小写',
+  expire_at  DATETIME  NOT NULL COMMENT '过期时间，默认 2 分钟',
+  attempts   TINYINT   NOT NULL DEFAULT 0 COMMENT '已输错次数，达到上限即作废',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_captcha_expire (expire_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图形验证码表';

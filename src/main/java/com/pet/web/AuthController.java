@@ -4,6 +4,7 @@ import com.pet.datastore.DataStore;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.service.UserService;
+import com.pet.support.CaptchaStore;
 import com.pet.support.Validators;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -27,21 +28,44 @@ public class AuthController {
     private final UserService userService;
     private final DataStore dataStore;
     private final AdminGuard adminGuard;
+    private final CaptchaStore captchaStore;
 
-    public AuthController(UserService userService, DataStore dataStore, AdminGuard adminGuard) {
+    public AuthController(UserService userService, DataStore dataStore, AdminGuard adminGuard,
+                          CaptchaStore captchaStore) {
         this.userService = userService;
         this.dataStore = dataStore;
         this.adminGuard = adminGuard;
+        this.captchaStore = captchaStore;
     }
 
-    /** 登录请求体，账号与密码为空时由 Bean Validation 直接拦下 */
+    /** 验证码校验统一入口：错误与过期不区分提示，避免被用来探测验证码状态 */
+    private void requireCaptcha(String captchaId, String captchaCode) {
+        if (captchaId == null || captchaCode == null
+                || captchaId.isBlank() || captchaCode.isBlank()) {
+            throw ApiException.badRequest("请输入图形验证码");
+        }
+        if (!captchaStore.verify(captchaId, captchaCode)) {
+            throw ApiException.badRequest("图形验证码错误或已过期，请点击图片刷新");
+        }
+    }
+
+    /**
+     * 登录请求体
+     *
+     * captchaId / captchaCode 由 /api/captcha 下发，前端在下拉图片时一并带上。
+     * 账号与密码为空时由 Bean Validation 直接拦下。
+     */
     public record LoginRequest(
             @NotBlank(message = "请输入账号") String username,
-            @NotBlank(message = "请输入密码") String password) {
+            @NotBlank(message = "请输入密码") String password,
+            String captchaId,
+            String captchaCode) {
     }
 
     @PostMapping("/login")
     public Map<String, Object> login(@Valid @RequestBody LoginRequest request) {
+        // 验证码先于密码校验：挡掉脚本批量试密码，也避免把「账号是否存在」暴露给机器人
+        requireCaptcha(request.captchaId(), request.captchaCode());
         User user = userService.login(request.username(), request.password());
         if (user == null) {
             throw ApiException.unauthorized("登录失败");
@@ -66,6 +90,8 @@ public class AuthController {
     @PostMapping("/register")
     public Map<String, Object> register(@RequestBody Map<String, Object> payload) {
         Body body = Body.of(payload);
+        // 注册是公开入口，先过验证码，再谈字段合法性
+        requireCaptcha(body.str("captchaId"), body.str("captchaCode"));
         String username = body.str("username");
         String password = body.str("password");
         String realName = body.str("realName");

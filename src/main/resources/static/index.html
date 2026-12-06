@@ -153,6 +153,22 @@ body {
 .form-input:focus { border-color: var(--primary); }
 .form-input::placeholder { color: var(--text-placeholder); }
 .has-icon .form-input { padding-left: 12px; }
+
+/* 图形验证码：输入框与图片同高并排，图片点一下换一张 */
+.captcha-group { display: flex; gap: 10px; align-items: stretch; }
+.captcha-group .input-wrap { flex: 1 1 auto; min-width: 0; }
+.captcha-img {
+  flex: 0 0 120px;
+  width: 120px;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #f7f8fa;
+  cursor: pointer;
+  object-fit: cover;
+  user-select: none;
+}
+.captcha-img:hover { border-color: var(--primary); }
 .input-icon { display: none; }
 select.form-input { cursor: pointer; height: 36px; }
 
@@ -510,6 +526,10 @@ tbody tr:last-child td { border-bottom: none; }
       <div id="loginForm">
         <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="loginUser" placeholder="请输入账号"></div></div>
         <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="loginPass" type="password" placeholder="请输入密码"></div></div>
+        <div class="form-group captcha-group">
+          <div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="loginCaptcha" maxlength="4" autocomplete="off" placeholder="图形验证码"></div>
+          <img class="captcha-img" id="loginCaptchaImg" alt="验证码" title="看不清？点击换一张" onclick="refreshCaptcha('login')">
+        </div>
         <button class="btn btn-primary btn-block btn-lg" onclick="doLogin()">登录</button>
       </div>
       <div id="registerForm" class="hidden">
@@ -517,6 +537,10 @@ tbody tr:last-child td { border-bottom: none; }
         <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regPass" type="password" placeholder="请输入密码"></div></div>
         <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regName" placeholder="请输入真实姓名"></div></div>
         <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regPhone" placeholder="请输入联系电话"></div></div>
+        <div class="form-group captcha-group">
+          <div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regCaptcha" maxlength="4" autocomplete="off" placeholder="图形验证码"></div>
+          <img class="captcha-img" id="regCaptchaImg" alt="验证码" title="看不清？点击换一张" onclick="refreshCaptcha('register')">
+        </div>
         <button class="btn btn-success btn-block btn-lg" onclick="doRegister()">注册</button>
       </div>
       <div id="authMsg"></div>
@@ -611,16 +635,43 @@ function showTab(tab) {
   document.getElementById('loginForm').classList.toggle('hidden', tab !== 'login');
   document.getElementById('registerForm').classList.toggle('hidden', tab !== 'register');
   document.getElementById('authMsg').innerHTML = '';
+  refreshCaptcha(tab);   // 切换标签页换一张，避免沿用上一张已消费的码
 }
 
+// ===== 图形验证码 =====
+// 服务端每次下发新 id + 新图片，答案只存在库里；这里只记住 id，提交时一并带回去
+const captchaId = { login:'', register:'' };
+async function refreshCaptcha(which) {
+  const img = document.getElementById(which === 'login' ? 'loginCaptchaImg' : 'regCaptchaImg');
+  const input = document.getElementById(which === 'login' ? 'loginCaptcha' : 'regCaptcha');
+  if (!img) return;
+  img.removeAttribute('src');
+  try {
+    const res = await fetch('/api/captcha');
+    const data = await res.json();
+    captchaId[which] = data.captchaId;
+    img.src = data.image;
+    if (input) input.value = '';
+  } catch(e) {
+    img.alt = '验证码加载失败，点击重试';
+  }
+}
+function captchaPayload(which) {
+  return {
+    captchaId: captchaId[which],
+    captchaCode: document.getElementById(which === 'login' ? 'loginCaptcha' : 'regCaptcha').value.trim()
+  };
+}
 
 // ===== Login / Register =====
 async function doLogin() {
   const u = document.getElementById('loginUser').value.trim();
   const p = document.getElementById('loginPass').value.trim();
+  const cap = captchaPayload('login');
   if (!u || !p) { toast('请输入账号和密码', 'error'); return; }
+  if (!cap.captchaCode) { toast('请输入图形验证码', 'error'); return; }
   try {
-    const res = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username:u, password:p }) });
+    const res = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username:u, password:p, captchaId:cap.captchaId, captchaCode:cap.captchaCode }) });
     const data = await res.json();
     if (data.success) {
       currentUser = data;
@@ -635,24 +686,37 @@ async function doLogin() {
       }
       else { document.getElementById('adminPage').classList.remove('hidden'); loadAdminStats(); }
       toast('欢迎回来，' + data.realName, 'success');
-    } else { toast(data.error || '登录失败，请检查账号密码', 'error'); }
-  } catch(e) { toast('网络错误，请检查服务是否启动', 'error'); }
+    } else {
+      toast(data.error || '登录失败，请检查账号密码', 'error');
+      // 验证码一次性：无论因为密码错还是码错失败，重新取一张
+      refreshCaptcha('login');
+    }
+  } catch(e) { toast('网络错误，请检查服务是否启动', 'error'); refreshCaptcha('login'); }
 }
 
 async function doRegister() {
+  const cap = captchaPayload('register');
   const body = {
     username: document.getElementById('regUser').value.trim(),
     password: document.getElementById('regPass').value.trim(),
     realName: document.getElementById('regName').value.trim(),
-    phone: document.getElementById('regPhone').value.trim()
+    phone: document.getElementById('regPhone').value.trim(),
+    captchaId: cap.captchaId,
+    captchaCode: cap.captchaCode
   };
   if (!body.username || !body.password) { toast('请填写必填项', 'error'); return; }
+  if (!body.captchaCode) { toast('请输入图形验证码', 'error'); return; }
   try {
     const res = await fetch('/api/register', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
     const data = await res.json();
-    if (data.success) { toast('注册成功！请登录', 'success'); showTab('login'); }
-    else { toast(data.error || '注册失败', 'error'); }
-  } catch(e) { toast('网络错误', 'error'); }
+    if (data.success) {
+      toast('注册成功！请登录', 'success');
+      showTab('login');
+    } else {
+      toast(data.error || '注册失败', 'error');
+      refreshCaptcha('register');
+    }
+  } catch(e) { toast('网络错误', 'error'); refreshCaptcha('register'); }
 }
 
 function logout() {
@@ -662,6 +726,7 @@ function logout() {
   ['ownerPage','techPage','adminPage','headerUser'].forEach(id =>document.getElementById(id).classList.add('hidden'));
   document.getElementById('loginUser').value = '';
   document.getElementById('loginPass').value = '';
+  refreshCaptcha('login');
   toast('已退出登录', 'info');
 }
 
@@ -1426,6 +1491,9 @@ async function doAdminResetPassword(targetUserId) {
     else { toast(data.error || '重置失败', 'error'); }
   } catch(e) { toast('网络错误', 'error'); }
 }
+
+// 首次进入页面就要有一张可用的验证码
+refreshCaptcha('login');
 
 </script>
 </body>

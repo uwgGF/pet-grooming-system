@@ -71,7 +71,7 @@ entity                   ← 实体模型
 
 ## 数据库设计
 
-六张表，字段与索引与 `main` 分支一致，由 `src/main/resources/schema.sql` 在启动时创建
+七张表，字段与索引与 `main` 分支一致，由 `src/main/resources/schema.sql` 在启动时创建
 （全部 `IF NOT EXISTS`，重复启动不会报错也不会清空数据）：
 
 | 表名 | 说明 | 关键索引 |
@@ -82,6 +82,7 @@ entity                   ← 实体模型
 | `technician` | 技师档案，与用户一对一 | `uk_user` 唯一 |
 | `appoint_order` | 预约订单 | `idx_tech_date_slot` 复合、`idx_user`、`idx_status` |
 | `service_log` | 服务流水，订单完成时写入 | `idx_order` |
+| `captcha` | 图形验证码，2 分钟过期、一次性消费 | `idx_captcha_expire` |
 
 实现要点：
 
@@ -89,6 +90,8 @@ entity                   ← 实体模型
   `SELECT 1 ... LIMIT 1` 命中即返回，不做全表扫描
 - **统计全部交给数据库**：计数用 `COUNT`，项目热度与技师单量用 `GROUP BY`，
   分类营收由 `service_log → appoint_order → service_item → service_type` 四表 JOIN 后分组求和
+- 验证码校验用 `DELETE ... WHERE code=? AND expire_at>NOW()` 的受影响行数做**原子消费**，
+  并发提交同一张码只可能有一个请求成功，不依赖 Java 端加锁
 - 所有 SQL 参数化，无字符串拼接
 - 主键 `AUTO_INCREMENT`，插入后用 `KeyHolder` 回填到实体
 
@@ -155,8 +158,9 @@ java -jar target/pet-grooming-system-1.0.0.jar
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/login` | 登录（`@Valid` 校验账号密码非空） |
-| POST | `/api/register` | 注册（仅宠主角色） |
+| GET | `/api/captcha` | 图形验证码（返回 `captchaId` + PNG data URL，2 分钟有效） |
+| POST | `/api/login` | 登录（需带 `captchaId` / `captchaCode`，`@Valid` 校验账号密码非空） |
+| POST | `/api/register` | 注册（需带 `captchaId` / `captchaCode`，仅宠主角色） |
 | POST | `/api/changepassword` | 修改密码 / 管理员重置 |
 | GET | `/api/profile` | 个人资料 |
 | GET | `/api/items` | 上架洗护项目 |
@@ -170,6 +174,17 @@ java -jar target/pet-grooming-system-1.0.0.jar
 | GET | `/api/admin/stats` | 经营统计 |
 
 错误响应统一为 `{"success":false,"error":"说明"}`，配合 400 / 401 / 403 / 404 状态码。
+
+### 图形验证码
+
+登录与注册都要先过图形验证码，防止脚本批量试密码、批量注册：
+
+1. `GET /api/captcha` 拿到 `{captchaId, image, expireIn}`，`image` 是 `data:image/png;base64,...`，可直接塞进 `<img src>`；
+2. 提交登录 / 注册时把 `captchaId` 与用户输入的 `captchaCode` 一起带上。
+
+规则：有效期 2 分钟、**一次性消费**（校验成功即删除，不能复用）、不区分大小写、输错 5 次作废。
+验证码存 `captcha` 表而非内存，同一张码被并发提交时，靠 `DELETE` 的受影响行数保证只有一个请求通过。
+本机演示时服务端控制台会打印 `[验证码] <id> = <CODE>`，忘记看图或做自动化测试时可直接取用。
 
 ---
 
