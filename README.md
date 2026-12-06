@@ -13,6 +13,13 @@
 
 ![管理员统计](docs/admin-stats.png)
 
+<table>
+<tr>
+<td width="50%"><img src="docs/booking.png" alt="宠主端 · 浏览项目"><br><sub>宠主端 · 浏览可预约项目</sub></td>
+<td width="50%"><img src="docs/orders.png" alt="后台 · 订单管理"><br><sub>后台 · 订单管理（状态下方标注到店签到时间或「未签到」）</sub></td>
+</tr>
+</table>
+
 ---
 
 ## 两个分支的对应关系

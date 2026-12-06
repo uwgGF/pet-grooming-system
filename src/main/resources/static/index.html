@@ -351,6 +351,8 @@ tbody tr:last-child td { border-bottom: none; }
   gap: 12px;
   margin-bottom: 20px;
 }
+/* 营收卡独占一行：统计卡共 7 张，3 列放不下，让它跨满整行比在右下角留个空洞好看 */
+.stat-card-wide { grid-column: 1 / -1; }
 .stat-card {
   background: #fff;
   border: 1px solid var(--border-lighter);
@@ -1256,7 +1258,7 @@ async function loadAdminStats() {
       + '<div class="stat-card stat-3"><div class="stat-icon"></div><div class="stat-num">' + s.cancelledOrders + '</div><div class="stat-label">已取消</div></div>'
       // 爽约单独立统计：既不计入完成、也不算营收，混进任何一边都会让口径失真
       + '<div class="stat-card stat-3"><div class="stat-icon"></div><div class="stat-num">' + (s.noShowOrders||0) + '</div><div class="stat-label">爽约未到店（未扣款）</div></div>'
-      + '<div class="stat-card stat-4"><div class="stat-icon"></div><div class="stat-num">¥' + s.totalRevenue + '</div><div class="stat-label">总流水 · 已收款 ¥' + Number(s.paidAmount||0).toFixed(2) + '</div></div>'
+      + '<div class="stat-card stat-4 stat-card-wide"><div class="stat-icon"></div><div class="stat-num">¥' + s.totalRevenue + '</div><div class="stat-label">总流水 · 已收款 ¥' + Number(s.paidAmount||0).toFixed(2) + '</div></div>'
       + '</div>';
     if (s.itemPopularity && s.itemPopularity.length >0) {
       html += '<div class="section-title">项目预约热度</div><div class="table-wrapper"><table class="stats-table"><thead><tr><th>项目</th><th>预约次数</th></tr></thead><tbody>';
