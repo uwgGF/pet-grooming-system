@@ -62,4 +62,9 @@ public final class Validators {
     public static boolean isPhone(String text) {
         return text != null && PHONE.matcher(text.trim()).matches();
     }
+
+    /** 是否超出字段长度上限（null 视为未填，不算超长） */
+    public static boolean tooLong(String text, int max) {
+        return text != null && text.trim().length() > max;
+    }
 }

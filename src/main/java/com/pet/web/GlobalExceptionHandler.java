@@ -2,6 +2,8 @@ package com.pet.web;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
@@ -10,6 +12,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.LinkedHashMap;
@@ -62,6 +65,26 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleMediaType(HttpMediaTypeNotSupportedException e) {
         log.warn("不支持的媒体类型: {}", e.getContentType());
         return ResponseEntity.status(415).body(fail("请求需带 Content-Type: application/json"));
+    }
+
+    /** 查询参数类型不匹配，例如 ?adminUserId=abc、?userId=1.5（不是整数） */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Map<String, Object>> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
+        String name = e.getName();
+        String value = String.valueOf(e.getValue());
+        log.warn("参数类型不匹配: {}={}", name, value);
+        return ResponseEntity.badRequest().body(fail("参数 " + name + " 格式不正确：" + value));
+    }
+
+    /** 数据库约束失败：字段超长、唯一键冲突等。属于请求数据问题，不该回 500 */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, Object>> handleIntegrity(DataIntegrityViolationException e) {
+        log.warn("数据约束冲突: {}", e.getMostSpecificCause().getMessage());
+        String msg = "数据不符合要求：字段可能超出长度限制，或记录已存在";
+        if (e instanceof DuplicateKeyException) {
+            msg = "记录已存在，请勿重复提交";
+        }
+        return ResponseEntity.badRequest().body(fail(msg));
     }
 
     /** 用错 HTTP 方法，例如对只接受 POST 的接口发 GET */

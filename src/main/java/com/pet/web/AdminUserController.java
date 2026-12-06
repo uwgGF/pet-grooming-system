@@ -4,6 +4,7 @@ import com.pet.datastore.DataStore;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.service.UserService;
+import com.pet.support.Validators;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -81,11 +82,27 @@ public class AdminUserController {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             throw ApiException.badRequest("账号和密码不能为空");
         }
+        if (Validators.tooLong(username, 50)) {
+            throw ApiException.badRequest("账号最多 50 个字符");
+        }
+        if (password.trim().length() < 6) {
+            throw ApiException.badRequest("密码至少 6 位");
+        }
+        if (Validators.tooLong(password, 64)) {
+            throw ApiException.badRequest("密码最多 64 位");
+        }
+        if (Validators.tooLong(body.str("realName", ""), 50)) {
+            throw ApiException.badRequest("姓名最多 50 个字符");
+        }
+        String newPhone = body.str("phone", "").trim();
+        if (!newPhone.isEmpty() && !Validators.isPhone(newPhone)) {
+            throw ApiException.badRequest("手机号格式不正确");
+        }
         if (dataStore.getUserByUsername(username.trim()) != null) {
             throw ApiException.badRequest("该账号已存在");
         }
         User user = new User(0, username.trim(), password.trim(),
-                body.str("realName", "").trim(), body.str("phone", "").trim(),
+                body.str("realName", "").trim(), newPhone,
                 body.str("role", "OWNER"), "ACTIVE");
         dataStore.addUser(user);
         return Map.of("success", true, "userId", user.getUserId());

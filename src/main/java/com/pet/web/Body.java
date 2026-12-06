@@ -30,16 +30,36 @@ public final class Body {
         return v == null || v.isBlank() ? defaultValue : v;
     }
 
+    /**
+     * 取整数字段
+     *
+     * JSON 里 1.9 也会被解析成 Double，直接 intValue() 会静默截断成 1 ——
+     * 前端传错值时不该「猜测意图」，一律按参数错误拒绝，避免用错误的 id 落库。
+     */
     public Integer integer(String key) {
         Object v = data.get(key);
         if (v == null) {
             return null;
         }
+        if (v instanceof Boolean) {
+            throw ApiException.badRequest("参数 " + key + " 应为整数");
+        }
         if (v instanceof Number n) {
+            double d = n.doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d) || d != Math.rint(d)) {
+                throw ApiException.badRequest("参数 " + key + " 应为整数，不能带小数");
+            }
             return n.intValue();
         }
         String s = String.valueOf(v).trim();
-        return s.isEmpty() ? null : Integer.valueOf(s);
+        if (s.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(s);
+        } catch (NumberFormatException e) {
+            throw ApiException.badRequest("参数 " + key + " 应为整数：" + s);
+        }
     }
 
     public int intOr(String key, int defaultValue) {
@@ -52,11 +72,21 @@ public final class Body {
         if (v == null) {
             return null;
         }
+        if (v instanceof Boolean) {
+            throw ApiException.badRequest("参数 " + key + " 应为数字");
+        }
         if (v instanceof Number n) {
             return n.doubleValue();
         }
         String s = String.valueOf(v).trim();
-        return s.isEmpty() ? null : Double.valueOf(s);
+        if (s.isEmpty()) {
+            return null;
+        }
+        try {
+            return Double.valueOf(s);
+        } catch (NumberFormatException e) {
+            throw ApiException.badRequest("参数 " + key + " 应为数字：" + s);
+        }
     }
 
     public boolean has(String key) {

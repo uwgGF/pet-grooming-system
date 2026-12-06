@@ -1,6 +1,8 @@
 package com.pet.service;
 
 import com.pet.datastore.DataStore;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
@@ -17,6 +19,11 @@ public class UserService {
 
     /** 数据访问层由 Spring 注入，业务代码只依赖其方法语义 */
     private final DataStore dataStore;
+
+    /** 与建表语句保持一致的长度上限（users 表 varchar(50)/(64)/(50)/(20)） */
+    private static final int USERNAME_MAX = 50;
+    private static final int PASSWORD_MAX = 64;
+    private static final int NAME_MAX = 50;
 
     public UserService(DataStore dataStore) {
         this.dataStore = dataStore;
@@ -35,6 +42,19 @@ public class UserService {
             System.out.println(error("  密码不能为空"));
             return null;
         }
+        // 长度上限对齐建表语句，超长不该让数据库抛异常变成 500
+        if (username.trim().length() > USERNAME_MAX) {
+            System.out.println(error("  账号最多 " + USERNAME_MAX + " 个字符"));
+            return null;
+        }
+        if (password.length() > PASSWORD_MAX) {
+            System.out.println(error("  密码最多 " + PASSWORD_MAX + " 位"));
+            return null;
+        }
+        if (realName != null && realName.trim().length() > NAME_MAX) {
+            System.out.println(error("  姓名最多 " + NAME_MAX + " 个字符"));
+            return null;
+        }
         if (dataStore.getUserByUsername(username) != null) {
             System.out.println(error("  该账号已被注册，请更换账号"));
             return null;
@@ -42,7 +62,17 @@ public class UserService {
         User user = new User(0, username.trim(), password.trim(),
                 realName != null ? realName.trim() : "",
                 phone != null ? phone.trim() : "", role, "ACTIVE");
-        dataStore.addUser(user);
+        try {
+            dataStore.addUser(user);
+        } catch (DuplicateKeyException e) {
+            // 上面的查询与插入之间有窗口：两个请求同时注册同一账号时，
+            // 只会有 1 个插入成功，另一个在这里被唯一索引拦住
+            System.out.println(error("  该账号已被注册，请更换账号"));
+            return null;
+        } catch (DataIntegrityViolationException e) {
+            System.out.println(error("  注册信息不符合字段长度限制"));
+            return null;
+        }
         System.out.println(success("  注册成功！您的用户ID: " + user.getUserId()));
         return user;
     }

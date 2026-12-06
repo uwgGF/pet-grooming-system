@@ -75,11 +75,20 @@ public class AuthController {
         if (username == null || username.trim().length() < 3) {
             throw ApiException.badRequest("账号至少 3 个字符");
         }
+        if (username.trim().length() > 50) {
+            throw ApiException.badRequest("账号最多 50 个字符");
+        }
         if (password == null || password.length() < 6) {
             throw ApiException.badRequest("密码至少 6 位");
         }
+        if (password.length() > 64) {
+            throw ApiException.badRequest("密码最多 64 位");
+        }
         if (realName == null || realName.trim().isEmpty()) {
             throw ApiException.badRequest("请填写姓名");
+        }
+        if (realName.trim().length() > 50) {
+            throw ApiException.badRequest("姓名最多 50 个字符");
         }
         if (!Validators.isPhone(phone)) {
             throw ApiException.badRequest("手机号格式不正确");

@@ -5,6 +5,7 @@ import com.pet.entity.ServiceItem;
 import com.pet.entity.ServiceType;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
+import com.pet.support.Validators;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -59,7 +60,14 @@ public class AdminCatalogController {
             if (typeName == null || typeName.isBlank()) {
                 throw ApiException.badRequest("分类名称不能为空");
             }
-            ServiceType type = new ServiceType(0, typeName.trim(), body.str("typeDesc", "").trim());
+            if (Validators.tooLong(typeName, 50)) {
+                throw ApiException.badRequest("分类名称最多 50 个字符");
+            }
+            String typeDesc = body.str("typeDesc", "").trim();
+            if (Validators.tooLong(typeDesc, 255)) {
+                throw ApiException.badRequest("分类说明最多 255 个字符");
+            }
+            ServiceType type = new ServiceType(0, typeName.trim(), typeDesc);
             dataStore.addServiceType(type);
             return Map.of("success", true, "typeId", type.getTypeId());
         } else if ("edit".equals(action)) {
@@ -130,6 +138,19 @@ public class AdminCatalogController {
             }
             if (typeId == null || price == null || serviceTime == null) {
                 throw ApiException.badRequest("分类、价格、时长必须填写");
+            }
+            if (Validators.tooLong(itemName, 100)) {
+                throw ApiException.badRequest("项目名称最多 100 个字符");
+            }
+            if (dataStore.getServiceTypeById(typeId) == null) {
+                throw ApiException.badRequest("分类不存在");
+            }
+            // 价格是 decimal(10,2)，负数与超大值直接落库会让统计口径失真
+            if (price <= 0 || price > 999999.99) {
+                throw ApiException.badRequest("价格需在 0.01 到 999999.99 之间");
+            }
+            if (serviceTime < 1 || serviceTime > 1440) {
+                throw ApiException.badRequest("服务时长需在 1 到 1440 分钟之间");
             }
             ServiceItem item = new ServiceItem(0, typeId, itemName.trim(), price, serviceTime, true);
             dataStore.addServiceItem(item);
@@ -209,13 +230,35 @@ public class AdminCatalogController {
             if (username == null || username.isBlank() || password == null || password.isBlank()) {
                 throw ApiException.badRequest("账号和密码不能为空");
             }
+            if (Validators.tooLong(username, 50)) {
+                throw ApiException.badRequest("账号最多 50 个字符");
+            }
+            if (password.trim().length() < 6) {
+                throw ApiException.badRequest("密码至少 6 位");
+            }
+            if (Validators.tooLong(password, 64)) {
+                throw ApiException.badRequest("密码最多 64 位");
+            }
+            String techName = body.str("realName", "").trim();
+            if (techName.isEmpty()) {
+                throw ApiException.badRequest("请填写技师姓名");
+            }
+            if (Validators.tooLong(techName, 50)) {
+                throw ApiException.badRequest("姓名最多 50 个字符");
+            }
+            String techPhone = body.str("phone", "").trim();
+            if (!techPhone.isEmpty() && !Validators.isPhone(techPhone)) {
+                throw ApiException.badRequest("手机号格式不正确");
+            }
+            if (Validators.tooLong(body.str("goodAt", "").trim(), 255)) {
+                throw ApiException.badRequest("擅长项目最多 255 个字符");
+            }
             if (dataStore.getUserByUsername(username.trim()) != null) {
                 throw ApiException.badRequest("该账号已存在");
             }
             // 技师是「用户账号 + 技师档案」两张表，一起建
             User techUser = new User(0, username.trim(), password.trim(),
-                    body.str("realName", "").trim(), body.str("phone", "").trim(),
-                    "TECHNICIAN", "ACTIVE");
+                    techName, techPhone, "TECHNICIAN", "ACTIVE");
             dataStore.addUser(techUser);
             Technician tech = new Technician(0, techUser.getUserId(),
                     body.str("goodAt", "").trim(), "ON_DUTY");
