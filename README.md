@@ -71,7 +71,7 @@ entity                   ← 实体模型
 
 ## 数据库设计
 
-七张表，字段与索引与 `main` 分支一致，由 `src/main/resources/schema.sql` 在启动时创建
+八张表，字段与索引与 `main` 分支一致，由 `src/main/resources/schema.sql` 在启动时创建
 （全部 `IF NOT EXISTS`，重复启动不会报错也不会清空数据）：
 
 | 表名 | 说明 | 关键索引 |
@@ -83,6 +83,7 @@ entity                   ← 实体模型
 | `appoint_order` | 预约订单 | `idx_tech_date_slot` 复合、`idx_user`、`idx_status` |
 | `service_log` | 服务流水，订单完成时写入 | `idx_order` |
 | `captcha` | 图形验证码，2 分钟过期、一次性消费 | `idx_captcha_expire` |
+| `session_token` | 登录会话，48 位 token、2 小时过期 | `idx_token_user` / `idx_token_expire` |
 
 实现要点：
 
@@ -161,8 +162,9 @@ java -jar target/pet-grooming-system-1.0.0.jar
 | GET | `/api/captcha` | 图形验证码（返回 `captchaId` + PNG data URL，2 分钟有效） |
 | POST | `/api/login` | 登录（需带 `captchaId` / `captchaCode`，`@Valid` 校验账号密码非空） |
 | POST | `/api/register` | 注册（需带 `captchaId` / `captchaCode`，仅宠主角色） |
+| POST | `/api/logout` | 登出，吊销当前会话 |
 | POST | `/api/changepassword` | 修改密码 / 管理员重置 |
-| GET | `/api/profile` | 个人资料 |
+| GET | `/api/profile` | 当前登录人资料（不再接受 userId 参数） |
 | GET | `/api/items` | 上架洗护项目 |
 | GET | `/api/technicians` | 在岗技师 |
 | GET/POST | `/api/orders` | 订单查询 / 下单 / 取消 / 接单 / 完工 |
@@ -201,13 +203,15 @@ src/main/java/com/pet/
 ├── datastore/DataStore.java      JdbcTemplate + RowMapper
 ├── support/MsgUtils.java         业务提示文案
 └── web/
-    ├── AuthController.java       登录 / 注册 / 资料 / 改密
+    ├── AuthController.java       登录 / 注册 / 登出 / 资料 / 改密
     ├── CatalogController.java    项目与技师列表
     ├── OrderController.java      订单查询与状态流转
     ├── AdminUserController.java  后台用户管理
     ├── AdminCatalogController.java 后台分类 / 项目 / 技师
     ├── AdminOrderController.java 后台订单与经营统计
-    ├── AdminGuard.java           管理员校验
+    ├── AuthInterceptor.java      登录拦截（/api/** 除白名单外要求 token）
+    ├── AuthContext.java          当前请求身份（ThreadLocal）
+    ├── WebConfig.java            注册拦截器
     ├── OrderViewAssembler.java   订单视图组装
     ├── GlobalExceptionHandler.java 统一异常处理
     ├── ApiException.java         业务异常
@@ -255,13 +259,44 @@ docs/                             界面截图
 
 ---
 
+## 登录会话（token 鉴权）
+
+密码哈希解决的是「数据库被拖走后能否还原密码」，**解决不了「谁能调后台」**。
+所以对外接口做了一层会话凭证：
+
+| 项 | 做法 |
+|---|---|
+| 签发 | `POST /api/login` 校验通过后，服务端用 `SecureRandom` 生成 48 位十六进制 token，写 `session_token` 表 |
+| 携带 | 之后每个请求带 `X-Token` 头；**只认请求头**，URL 参数里的 token 无效 |
+| 校验 | `AuthInterceptor` 拦 `/api/**`，除白名单外一律要求有效 token |
+| 身份 | 控制器从 `AuthContext` 取当前用户，**完全不信任请求体里的 `userId` / `techId` / `adminUserId`** |
+| 有效期 | 2 小时；剩余不足 30 分钟时一次请求自动续期（最多每 1.5 小时写一次库） |
+| 吊销 | 登出删当前会话；改密踢掉该用户其它会话（保留当前）；管理员重置/禁用/删除用户则全部踢掉 |
+
+白名单只有 5 个，都是「不让匿名访问就永远进不来」或公开信息：
+
+```
+/api/captcha  /api/login  /api/register  /api/items  /api/technicians
+```
+
+为什么把校验放拦截器而不是每个控制器里：新加接口默认是关着的，
+忘记加鉴权的后果是访问不了，而不是裸奔。
+
+**越权防护**分三层，缺一层都能被绕过：
+
+1. 路径层：没 token → 401（拦截器）
+2. 角色层：登录了但不是管理员 → 403（`AuthContext.requireAdmin()`）
+3. 数据层：管理员也不能替宠主下单；宠主只能取消自己的单；技师只能操作派给自己的单
+
+会话存库而不是放内存：重启不掉线、多实例一致、可随时吊销。
+过期判断用数据库 `NOW()`，不受各机器时钟差异影响。
+
+---
+
 ## 已知限制
 
-- **接口鉴权仍偏弱**：登录态由前端持有 `userId`，每次请求带上；知道管理员 `userId` 就能调后台接口。
-  密码虽已哈希，但「谁能调后台」这件事还没用会话凭证锁死，是下一步该补的
-  - 现状折中：密码 BCrypt 加盐哈希 + 登录/注册图形验证码，已能挡住拖库与脚本爆破
-  （管理员校验集中调用 `AdminGuard` 而不是拦截器，因为 POST 的 `adminUserId` 在请求体里，
-  拦截器读 body 会污染输入流）
+- **无 HTTPS**：本机 `http://localhost` 演示，传输层未加密；上线需配证书
+- **无 CORS 白名单与限流**：当前只在本机 / 局域网演示，未做接口级频率限制
 - 订单完成时「改状态 + 写流水」是两次独立操作，未加 `@Transactional`，极端情况下可能状态已改而流水缺失
 - 列表接口全量返回，未做分页
 - 后台仅做角色判断，未引入 RBAC

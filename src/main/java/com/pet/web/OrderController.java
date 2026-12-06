@@ -2,7 +2,9 @@ package com.pet.web;
 
 import com.pet.datastore.DataStore;
 import com.pet.entity.AppointOrder;
+import com.pet.entity.Technician;
 import com.pet.service.AppointOrderService;
+import com.pet.support.TokenStore;
 import com.pet.support.Validators;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,8 +19,11 @@ import java.util.Map;
 /**
  * 预约订单：查询与状态流转
  *
- * 保留原有 POST + action 的设计（create / cancel / accept / complete），
- * 与前端既有调用一致；查询前先跑一次过期订单自动更新。
+ * 「我是谁」一律由 token 决定：
+ *   - 宠主只能看/取消自己的单；
+ *   - 技师只能看/操作派给自己的单；
+ *   - 管理员可看全部。
+ * 客户端传上来的 userId / techId 只用于兼容旧前端，会被身份校验挡回 403，绝不作为依据。
  */
 @RestController
 @RequestMapping("/api/orders")
@@ -35,20 +40,26 @@ public class OrderController {
         this.assembler = assembler;
     }
 
+    /** 订单列表：范围由角色自动决定，不接受前端指定 */
     @GetMapping
-    public List<Map<String, Object>> list(@RequestParam(required = false) Integer userId,
-                                          @RequestParam(required = false) Integer techId,
-                                          @RequestParam(required = false) String status) {
+    public List<Map<String, Object>> list(@RequestParam(required = false) String status) {
+        TokenStore.Session me = AuthContext.require();
         orderService.autoUpdateExpiredOrders();
+
         List<AppointOrder> orders;
-        if (userId != null) {
-            orders = dataStore.getOrdersByUserId(userId);
-        } else if (techId != null) {
-            orders = status != null
-                    ? dataStore.getOrdersByTechIdAndStatus(techId, status)
+        if (me.isAdmin()) {
+            orders = dataStore.getAllAppointOrders();
+            if (status != null && !status.isBlank()) {
+                String want = status.trim();
+                orders = orders.stream().filter(o -> want.equals(o.getOrderStatus())).toList();
+            }
+        } else if (me.isTechnician()) {
+            int techId = requireTechId(me);
+            orders = (status != null && !status.isBlank())
+                    ? dataStore.getOrdersByTechIdAndStatus(techId, status.trim())
                     : dataStore.getOrdersByTechId(techId);
         } else {
-            orders = dataStore.getAllAppointOrders();
+            orders = dataStore.getOrdersByUserId(me.userId());
         }
         return assembler.toViews(orders);
     }
@@ -71,12 +82,21 @@ public class OrderController {
     }
 
     private Map<String, Object> create(Body body) {
-        Integer userId = body.integer("userId");
+        TokenStore.Session me = AuthContext.require();
+        if (!"OWNER".equals(me.role())) {
+            throw ApiException.forbidden("只有宠主账号可以预约");
+        }
+        // 下单人只能是登录者本人
+        Integer claimed = body.integer("userId");
+        if (claimed != null && claimed != me.userId()) {
+            throw ApiException.forbidden("只能为自己预约");
+        }
+
         Integer techId = body.integer("techId");
         Integer itemId = body.integer("itemId");
         String date = body.str("appointDate");
         String slot = body.str("timeSlot");
-        if (userId == null || techId == null || itemId == null || date == null || slot == null) {
+        if (techId == null || itemId == null || date == null || slot == null) {
             throw ApiException.badRequest("预约参数不完整");
         }
         // 格式问题在这里给出精确提示；业务规则（在岗、冲突、过去时间）仍在 service 层
@@ -90,7 +110,7 @@ public class OrderController {
             throw ApiException.badRequest("不能预约已经过去的日期");
         }
         // 时段冲突、技师离岗等规则都在 service 层，失败返回 null
-        AppointOrder order = orderService.createOrder(userId, techId, itemId, date, slot);
+        AppointOrder order = orderService.createOrder(me.userId(), techId, itemId, date, slot);
         if (order == null) {
             throw ApiException.badRequest("预约失败，请确认该技师时段未被占用");
         }
@@ -98,26 +118,27 @@ public class OrderController {
     }
 
     private Map<String, Object> cancel(Body body) {
-        Integer userId = body.integer("userId");
+        TokenStore.Session me = AuthContext.require();
         Integer orderId = body.integer("orderId");
-        if (userId == null || orderId == null) {
+        if (orderId == null) {
             throw ApiException.badRequest("缺少参数");
         }
-        // 只能取消自己的订单
         AppointOrder order = dataStore.getAppointOrderById(orderId);
-        if (order == null || order.getUserId() != userId) {
+        // 不存在与无权操作返回同样的 403，避免用订单号探测别人的单是否存在
+        if (order == null || (!me.isAdmin() && order.getUserId() != me.userId())) {
             throw ApiException.forbidden("无权操作此订单");
         }
-        if (!orderService.cancelOrder(userId, orderId)) {
+        if (!orderService.cancelOrder(order.getUserId(), orderId)) {
             throw ApiException.badRequest("当前订单状态不允许取消");
         }
         return Map.of("success", true);
     }
 
     private Map<String, Object> accept(Body body) {
-        Integer techId = body.integer("techId");
+        TokenStore.Session me = AuthContext.require();
+        int techId = requireTechId(me);
         Integer orderId = body.integer("orderId");
-        if (techId == null || orderId == null) {
+        if (orderId == null) {
             throw ApiException.badRequest("缺少参数");
         }
         requireOwnOrderOfTech(techId, orderId);
@@ -128,9 +149,10 @@ public class OrderController {
     }
 
     private Map<String, Object> complete(Body body) {
-        Integer techId = body.integer("techId");
+        TokenStore.Session me = AuthContext.require();
+        int techId = requireTechId(me);
         Integer orderId = body.integer("orderId");
-        if (techId == null || orderId == null) {
+        if (orderId == null) {
             throw ApiException.badRequest("缺少参数");
         }
         requireOwnOrderOfTech(techId, orderId);
@@ -138,6 +160,18 @@ public class OrderController {
             throw ApiException.badRequest("当前订单状态不允许完工");
         }
         return Map.of("success", true);
+    }
+
+    /** 技师身份 → 技师档案 ID，不读前端传的 techId */
+    private int requireTechId(TokenStore.Session me) {
+        if (!me.isTechnician()) {
+            throw ApiException.forbidden("需要技师身份");
+        }
+        Technician tech = dataStore.getTechnicianByUserId(me.userId());
+        if (tech == null) {
+            throw ApiException.forbidden("该账号尚未关联技师档案，请联系管理员");
+        }
+        return tech.getTechId();
     }
 
     /** 技师只能操作派给自己的订单 */

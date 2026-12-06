@@ -32,22 +32,20 @@ public class AdminOrderController {
 
     private final DataStore dataStore;
     private final AppointOrderService orderService;
-    private final AdminGuard adminGuard;
     private final OrderViewAssembler assembler;
 
     public AdminOrderController(DataStore dataStore, AppointOrderService orderService,
-                                AdminGuard adminGuard, OrderViewAssembler assembler) {
+                                OrderViewAssembler assembler) {
         this.dataStore = dataStore;
         this.orderService = orderService;
-        this.adminGuard = adminGuard;
         this.assembler = assembler;
     }
 
     // ==================== 订单管理 ====================
 
     @GetMapping("/orders")
-    public List<Map<String, Object>> orders(@RequestParam(required = false) Integer adminUserId) {
-        adminGuard.ensureAdmin(adminUserId);
+    public List<Map<String, Object>> orders() {
+        AuthContext.requireAdmin();
         orderService.autoUpdateExpiredOrders();
         return assembler.toViews(dataStore.getAllAppointOrders());
     }
@@ -55,7 +53,7 @@ public class AdminOrderController {
     @PostMapping("/orders")
     public Map<String, Object> handleOrder(@RequestBody Map<String, Object> payload) {
         Body body = Body.of(payload);
-        adminGuard.ensureAdmin(body.integer("adminUserId"));
+        AuthContext.requireAdmin();
         String action = body.str("action");
 
         if ("updateStatus".equals(action)) {
@@ -103,8 +101,8 @@ public class AdminOrderController {
     // ==================== 经营统计 ====================
 
     @GetMapping("/stats")
-    public Map<String, Object> stats(@RequestParam(required = false) Integer adminUserId) {
-        adminGuard.ensureAdmin(adminUserId);
+    public Map<String, Object> stats() {
+        AuthContext.requireAdmin();
         orderService.autoUpdateExpiredOrders();
 
         Map<String, Object> stats = new LinkedHashMap<>();

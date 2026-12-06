@@ -599,6 +599,59 @@ tbody tr:last-child td { border-bottom: none; }
 <script>
 let currentUser = null;
 let techRefreshTimer = null;
+// 登录凭证：登录时由服务端下发，之后每个请求都通过 X-Token 头带上。
+// 存 sessionStorage 而不是 localStorage —— 关掉标签页即失效，公共电脑上更安全。
+let authToken = sessionStorage.getItem('pet_token') || '';
+
+// ===== 统一请求入口 =====
+// 所有接口都走这里：自动附加凭证，遇到 401 统一回登录页。
+// 这样就不必在每个 fetch 里重复写 header，也不会漏掉某一个接口。
+async function apiFetch(url, opts) {
+  opts = opts || {};
+  const headers = Object.assign({}, opts.headers || {});
+  if (authToken) headers['X-Token'] = authToken;
+  const res = await fetch(url, Object.assign({}, opts, { headers: headers }));
+  if (res.status === 401) {
+    // 凭证过期或被服务端吊销：清干净本地状态，送回登录页
+    clearSession();
+    showAuth('登录状态已失效，请重新登录');
+    throw new Error('unauthorized');
+  }
+  return res;
+}
+function clearSession() {
+  authToken = '';
+  currentUser = null;
+  sessionStorage.removeItem('pet_token');
+  sessionStorage.removeItem('pet_user');
+}
+function showAuth(msg) {
+  if (techRefreshTimer) { clearInterval(techRefreshTimer); techRefreshTimer = null; }
+  document.getElementById('authPage').classList.remove('hidden');
+  ['ownerPage','techPage','adminPage','headerUser'].forEach(id =>document.getElementById(id).classList.add('hidden'));
+  refreshCaptcha('login');
+  if (msg) toast(msg, 'info');
+}
+// 登录成功与「带着凭证刷新页面」共用同一段进入逻辑
+function enterApp(data) {
+  currentUser = data;
+  document.getElementById('authPage').classList.add('hidden');
+  document.getElementById('headerUser').classList.remove('hidden');
+  document.getElementById('headerName').textContent = data.realName;
+  document.getElementById('headerAvatar').textContent = (data.realName || '?').charAt(0);
+  if (data.role === 'OWNER') {
+    document.getElementById('ownerPage').classList.remove('hidden');
+    loadItems();
+  } else if (data.role === 'TECHNICIAN') {
+    if (!data.techId) { toast('您的账号尚未关联技师档案，请联系管理员创建', 'error'); logout(); return; }
+    document.getElementById('techPage').classList.remove('hidden');
+    currentUser.techId = data.techId;
+    loadPendingOrders();
+  } else {
+    document.getElementById('adminPage').classList.remove('hidden');
+    loadAdminStats();
+  }
+}
 
 // ===== Toast =====
 function toast(msg, type) {
@@ -647,7 +700,7 @@ async function refreshCaptcha(which) {
   if (!img) return;
   img.removeAttribute('src');
   try {
-    const res = await fetch('/api/captcha');
+    const res = await apiFetch('/api/captcha');
     const data = await res.json();
     captchaId[which] = data.captchaId;
     img.src = data.image;
@@ -671,20 +724,13 @@ async function doLogin() {
   if (!u || !p) { toast('请输入账号和密码', 'error'); return; }
   if (!cap.captchaCode) { toast('请输入图形验证码', 'error'); return; }
   try {
-    const res = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username:u, password:p, captchaId:cap.captchaId, captchaCode:cap.captchaCode }) });
+    const res = await apiFetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username:u, password:p, captchaId:cap.captchaId, captchaCode:cap.captchaCode }) });
     const data = await res.json();
     if (data.success) {
-      currentUser = data;
-      document.getElementById('authPage').classList.add('hidden');
-      document.getElementById('headerUser').classList.remove('hidden');
-      document.getElementById('headerName').textContent = data.realName;
-      document.getElementById('headerAvatar').textContent = (data.realName || '?').charAt(0);
-      if (data.role === 'OWNER') { document.getElementById('ownerPage').classList.remove('hidden'); loadItems(); }
-      else if (data.role === 'TECHNICIAN') {
-        if (!data.techId) { toast('您的账号尚未关联技师档案，请联系管理员创建', 'error'); logout(); return; }
-        document.getElementById('techPage').classList.remove('hidden'); currentUser.techId = data.techId; loadPendingOrders();
-      }
-      else { document.getElementById('adminPage').classList.remove('hidden'); loadAdminStats(); }
+      // 关键一步：记住服务端下发的会话凭证，身份从此由它证明，而不是靠 userId
+      authToken = data.token;
+      sessionStorage.setItem('pet_token', authToken);
+      enterApp(data);
       toast('欢迎回来，' + data.realName, 'success');
     } else {
       toast(data.error || '登录失败，请检查账号密码', 'error');
@@ -707,7 +753,7 @@ async function doRegister() {
   if (!body.username || !body.password) { toast('请填写必填项', 'error'); return; }
   if (!body.captchaCode) { toast('请输入图形验证码', 'error'); return; }
   try {
-    const res = await fetch('/api/register', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const res = await apiFetch('/api/register', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
     const data = await res.json();
     if (data.success) {
       toast('注册成功！请登录', 'success');
@@ -719,14 +765,15 @@ async function doRegister() {
   } catch(e) { toast('网络错误', 'error'); refreshCaptcha('register'); }
 }
 
-function logout() {
-  if (techRefreshTimer) { clearInterval(techRefreshTimer); techRefreshTimer = null; }
-  currentUser = null;
-  document.getElementById('authPage').classList.remove('hidden');
-  ['ownerPage','techPage','adminPage','headerUser'].forEach(id =>document.getElementById(id).classList.add('hidden'));
+async function logout() {
+  // 先让服务端吊销会话，再清本地。顺序反了会留下一个还能用的 token。
+  if (authToken) {
+    try { await apiFetch('/api/logout', { method:'POST' }); } catch (e) { /* 已失效就直接清 */ }
+  }
+  clearSession();
   document.getElementById('loginUser').value = '';
   document.getElementById('loginPass').value = '';
-  refreshCaptcha('login');
+  showAuth(null);
   toast('已退出登录', 'info');
 }
 
@@ -738,22 +785,20 @@ const _cache = {};
 const CACHE_TTL = 8000; // 8秒缓存
 async function api(url, useCache) {
   if (useCache && _cache[url] && Date.now() - _cache[url].ts < CACHE_TTL) return _cache[url].data;
-  const r = await fetch(url); const data = await r.json();
+  const r = await apiFetch(url); const data = await r.json();
   if (useCache) _cache[url] = { data, ts: Date.now() };
   return data;
 }
 async function apiGet(url, useCache) {
-  const sep = url.includes('?') ? '&' : '?';
-  const fullUrl = url + sep + 'adminUserId=' + currentUser.userId;
-  if (useCache && _cache[fullUrl] && Date.now() - _cache[fullUrl].ts < CACHE_TTL) return _cache[fullUrl].data;
-  const r = await fetch(fullUrl); const data = await r.json();
-  if (useCache) _cache[fullUrl] = { data, ts: Date.now() };
+  // 身份由 token 决定，URL 里不再拼 adminUserId
+  if (useCache && _cache[url] && Date.now() - _cache[url].ts < CACHE_TTL) return _cache[url].data;
+  const r = await apiFetch(url); const data = await r.json();
+  if (useCache) _cache[url] = { data, ts: Date.now() };
   return data;
 }
 async function apiPost(url, d) {
-  if (currentUser && currentUser.role === 'ADMIN') d.adminUserId = currentUser.userId;
   // POST操作后清除相关缓存
-  const r = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(d) });
+  const r = await apiFetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(d) });
   const data = await r.json();
   Object.keys(_cache).forEach(k =>delete _cache[k]); // 清除全部缓存
   return data;
@@ -839,7 +884,7 @@ async function doBooking() {
   if (!techId || !itemId || !date || !slot) { toast('请完整填写预约信息', 'error'); return; }
   const ok = await confirmModal('确认预约', '确定要提交该预约吗？');
   if (!ok) return;
-  const d = { action:'create', userId:currentUser.userId, techId:techId, itemId:itemId, appointDate:date, timeSlot:slot };
+  const d = { action:'create', techId:techId, itemId:itemId, appointDate:date, timeSlot:slot };
   try {
     const res = await apiPost('/api/orders', d);
     if (res.success) { toast('预约成功！订单ID: ' + res.orderId, 'success'); }
@@ -848,7 +893,7 @@ async function doBooking() {
 }
 
 async function loadMyOrders() {
-  const orders = await api('/api/orders?userId=' + currentUser.userId);
+  const orders = await api('/api/orders');
   const c = document.getElementById('ownerContent');
   if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon"></div><p>暂无预约记录</p></div>'; return; }
   let html = '<div class="section-title">我的预约记录</div>';
@@ -872,17 +917,12 @@ async function loadMyOrders() {
 async function cancelOrder(id) {
   const ok = await confirmModal('取消预约', '确定要取消该预约吗？此操作不可撤销。');
   if (!ok) return;
-  await apiPost('/api/orders', { action:'cancel', userId:currentUser.userId, orderId:id });
+  await apiPost('/api/orders', { action:'cancel', orderId:id });
   toast('已取消预约', 'info');
   loadMyOrders();
 }
 
 // ===== Tech Functions =====
-function getTechId() {
-  if (!currentUser.techId) { toast('技师档案异常，请重新登录或联系管理员', 'error'); logout(); throw new Error('no techId'); }
-  return currentUser.techId;
-}
-
 function startTechAutoRefresh() {
   if (techRefreshTimer) clearInterval(techRefreshTimer);
   techRefreshTimer = setInterval(() =>{
@@ -892,7 +932,7 @@ function startTechAutoRefresh() {
 }
 
 async function loadPendingOrders() {
-  const orders = await api('/api/orders?techId=' + getTechId() + '&status=PENDING');
+  const orders = await api('/api/orders?status=PENDING');
   const c = document.getElementById('techContent');
   // Update nav badge
   const pendingPill = document.querySelector('#techNav .nav-pill-primary');
@@ -918,7 +958,7 @@ async function loadPendingOrders() {
 async function acceptOrder(id) {
   const ok = await confirmModal('确认接单', '确定接受该预约订单吗？');
   if (!ok) return;
-  await apiPost('/api/orders', { action:'accept', techId:getTechId(), orderId:id });
+  await apiPost('/api/orders', { action:'accept', orderId:id });
   toast('已接单', 'success');
   loadPendingOrders();
 }
@@ -926,14 +966,14 @@ async function acceptOrder(id) {
 async function completeOrder(id) {
   const ok = await confirmModal('确认完成', '确认该服务已完成？');
   if (!ok) return;
-  await apiPost('/api/orders', { action:'complete', techId:getTechId(), orderId:id });
+  await apiPost('/api/orders', { action:'complete', orderId:id });
   toast('服务已完成', 'success');
   loadTechHistory();
 }
 
 async function loadTechHistory() {
   if (techRefreshTimer) { clearInterval(techRefreshTimer); techRefreshTimer = null; }
-  const orders = await api('/api/orders?techId=' + getTechId());
+  const orders = await api('/api/orders');
   const c = document.getElementById('techContent');
   if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon"></div><p>暂无服务记录</p></div>'; return; }
   let html = '<div class="section-title">历史服务台账</div>';
@@ -1456,7 +1496,7 @@ async function doChangePassword() {
   if (!oldPass || !newPass || !confirmPass) { toast('请填写完整', 'error'); return; }
   if (newPass !== confirmPass) { toast('两次输入的新密码不一致', 'error'); return; }
   try {
-    const res = await fetch('/api/changepassword', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ userId: currentUser.userId, oldPassword: oldPass, newPassword: newPass }) });
+    const res = await apiFetch('/api/changepassword', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ oldPassword: oldPass, newPassword: newPass }) });
     const data = await res.json();
     if (data.success) { toast('密码修改成功！', 'success'); document.getElementById('changePasswordModal').remove(); }
     else { toast(data.error || '修改失败', 'error'); }
@@ -1485,7 +1525,7 @@ async function doAdminResetPassword(targetUserId) {
   if (!newPass || !confirmPass) { toast('请填写完整', 'error'); return; }
   if (newPass !== confirmPass) { toast('两次输入的新密码不一致', 'error'); return; }
   try {
-    const res = await fetch('/api/changepassword', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'adminReset', adminUserId: currentUser.userId, targetUserId: targetUserId, newPassword: newPass }) });
+    const res = await apiFetch('/api/changepassword', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'adminReset', targetUserId: targetUserId, newPassword: newPass }) });
     const data = await res.json();
     if (data.success) { toast('密码重置成功！', 'success'); document.getElementById('adminResetPasswordModal').remove(); }
     else { toast(data.error || '重置失败', 'error'); }
@@ -1494,6 +1534,18 @@ async function doAdminResetPassword(targetUserId) {
 
 // 首次进入页面就要有一张可用的验证码
 refreshCaptcha('login');
+
+// 带着凭证刷新页面时先验一次：有效就直接进应用，无效就停在登录页
+(async function bootstrap() {
+  if (!authToken) return;
+  try {
+    const res = await apiFetch('/api/profile');
+    if (!res.ok) { clearSession(); return; }
+    enterApp(await res.json());
+  } catch (e) {
+    // 401 已在 apiFetch 内处理；这里静默兜住网络异常
+  }
+})();
 
 </script>
 </body>

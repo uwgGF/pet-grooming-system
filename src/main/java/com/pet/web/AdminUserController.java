@@ -5,6 +5,7 @@ import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.service.UserService;
 import com.pet.support.PasswordHasher;
+import com.pet.support.TokenStore;
 import com.pet.support.Validators;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -26,19 +27,19 @@ import java.util.Map;
 public class AdminUserController {
 
     private final DataStore dataStore;
-    private final AdminGuard adminGuard;
     private final PasswordHasher passwordHasher;
+    private final TokenStore tokenStore;
 
-    public AdminUserController(DataStore dataStore, AdminGuard adminGuard,
-                               PasswordHasher passwordHasher) {
+    public AdminUserController(DataStore dataStore, PasswordHasher passwordHasher,
+                               TokenStore tokenStore) {
         this.dataStore = dataStore;
-        this.adminGuard = adminGuard;
         this.passwordHasher = passwordHasher;
+        this.tokenStore = tokenStore;
     }
 
     @GetMapping
-    public List<Map<String, Object>> list(@RequestParam(required = false) Integer adminUserId) {
-        adminGuard.ensureAdmin(adminUserId);
+    public List<Map<String, Object>> list() {
+        AuthContext.requireAdmin();
         List<Map<String, Object>> list = new ArrayList<>();
         for (User user : dataStore.getAllUsers()) {
             Map<String, Object> view = new LinkedHashMap<>();
@@ -63,7 +64,7 @@ public class AdminUserController {
     @PostMapping
     public Map<String, Object> handle(@RequestBody Map<String, Object> payload) {
         Body body = Body.of(payload);
-        adminGuard.ensureAdmin(body.integer("adminUserId"));
+        AuthContext.requireAdmin();
         String action = body.str("action");
 
         if ("add".equals(action)) {
@@ -132,6 +133,8 @@ public class AdminUserController {
             }
         }
         dataStore.deleteUser(userId);
+        // 人删了，会话也得一起清，否则旧 token 还能继续用
+        tokenStore.revokeAll(userId);
         return Map.of("success", true);
     }
 
@@ -149,6 +152,10 @@ public class AdminUserController {
         }
         target.setStatus("ACTIVE".equals(target.getStatus()) ? "DISABLED" : "ACTIVE");
         dataStore.updateUser(target);
+        // 禁用即踢下线；重新启用后需要重新登录
+        if ("DISABLED".equals(target.getStatus())) {
+            tokenStore.revokeAll(userId);
+        }
         return Map.of("success", true, "status", target.getStatus());
     }
 
@@ -173,6 +180,8 @@ public class AdminUserController {
         if (password != null && !password.isBlank()) {
             // 后台改密码同样走哈希，否则这里会成为绕过加密的入口
             target.setPassword(passwordHasher.encode(password));
+            // 管理员重置密码后强制该用户重新登录
+            tokenStore.revokeAll(userId);
         }
         String realName = body.str("realName");
         if (realName != null && !realName.isBlank()) {

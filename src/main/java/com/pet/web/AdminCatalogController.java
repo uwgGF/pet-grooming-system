@@ -27,21 +27,18 @@ import java.util.Map;
 public class AdminCatalogController {
 
     private final DataStore dataStore;
-    private final AdminGuard adminGuard;
     private final PasswordHasher passwordHasher;
 
-    public AdminCatalogController(DataStore dataStore, AdminGuard adminGuard,
-                                 PasswordHasher passwordHasher) {
+    public AdminCatalogController(DataStore dataStore, PasswordHasher passwordHasher) {
         this.dataStore = dataStore;
-        this.adminGuard = adminGuard;
         this.passwordHasher = passwordHasher;
     }
 
     // ==================== 洗护分类 ====================
 
     @GetMapping("/types")
-    public List<Map<String, Object>> types(@RequestParam(required = false) Integer adminUserId) {
-        adminGuard.ensureAdmin(adminUserId);
+    public List<Map<String, Object>> types() {
+        AuthContext.requireAdmin();
         List<Map<String, Object>> list = new ArrayList<>();
         for (ServiceType type : dataStore.getAllServiceTypes()) {
             Map<String, Object> view = new LinkedHashMap<>();
@@ -56,7 +53,7 @@ public class AdminCatalogController {
     @PostMapping("/types")
     public Map<String, Object> handleType(@RequestBody Map<String, Object> payload) {
         Body body = Body.of(payload);
-        adminGuard.ensureAdmin(body.integer("adminUserId"));
+        AuthContext.requireAdmin();
         String action = body.str("action");
 
         if ("add".equals(action)) {
@@ -108,8 +105,8 @@ public class AdminCatalogController {
     // ==================== 洗护项目 ====================
 
     @GetMapping("/items")
-    public List<Map<String, Object>> items(@RequestParam(required = false) Integer adminUserId) {
-        adminGuard.ensureAdmin(adminUserId);
+    public List<Map<String, Object>> items() {
+        AuthContext.requireAdmin();
         List<Map<String, Object>> list = new ArrayList<>();
         for (ServiceItem item : dataStore.getAllServiceItems()) {
             ServiceType type = dataStore.getServiceTypeById(item.getTypeId());
@@ -129,7 +126,7 @@ public class AdminCatalogController {
     @PostMapping("/items")
     public Map<String, Object> handleItem(@RequestBody Map<String, Object> payload) {
         Body body = Body.of(payload);
-        adminGuard.ensureAdmin(body.integer("adminUserId"));
+        AuthContext.requireAdmin();
         String action = body.str("action");
 
         if ("add".equals(action)) {
@@ -206,8 +203,8 @@ public class AdminCatalogController {
     // ==================== 技师 ====================
 
     @GetMapping("/technicians")
-    public List<Map<String, Object>> technicians(@RequestParam(required = false) Integer adminUserId) {
-        adminGuard.ensureAdmin(adminUserId);
+    public List<Map<String, Object>> technicians() {
+        AuthContext.requireAdmin();
         List<Map<String, Object>> list = new ArrayList<>();
         for (Technician tech : dataStore.getAllTechnicians()) {
             User user = dataStore.getUserById(tech.getUserId());
@@ -225,7 +222,7 @@ public class AdminCatalogController {
     @PostMapping("/technicians")
     public Map<String, Object> handleTechnician(@RequestBody Map<String, Object> payload) {
         Body body = Body.of(payload);
-        adminGuard.ensureAdmin(body.integer("adminUserId"));
+        AuthContext.requireAdmin();
         String action = body.str("action");
 
         if ("add".equals(action)) {

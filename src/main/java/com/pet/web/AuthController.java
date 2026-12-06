@@ -6,6 +6,7 @@ import com.pet.entity.User;
 import com.pet.service.UserService;
 import com.pet.support.CaptchaStore;
 import com.pet.support.PasswordHasher;
+import com.pet.support.TokenStore;
 import com.pet.support.Validators;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -13,14 +14,15 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 登录、注册、个人资料、修改密码
+ * 登录、注册、登出、个人资料、修改密码
+ *
+ * 身份相关的一切都从 {@link AuthContext} 取，不再读请求里的 userId / adminUserId。
  */
 @RestController
 @RequestMapping("/api")
@@ -28,17 +30,17 @@ public class AuthController {
 
     private final UserService userService;
     private final DataStore dataStore;
-    private final AdminGuard adminGuard;
     private final CaptchaStore captchaStore;
     private final PasswordHasher passwordHasher;
+    private final TokenStore tokenStore;
 
-    public AuthController(UserService userService, DataStore dataStore, AdminGuard adminGuard,
-                          CaptchaStore captchaStore, PasswordHasher passwordHasher) {
+    public AuthController(UserService userService, DataStore dataStore, CaptchaStore captchaStore,
+                          PasswordHasher passwordHasher, TokenStore tokenStore) {
         this.userService = userService;
         this.dataStore = dataStore;
-        this.adminGuard = adminGuard;
         this.captchaStore = captchaStore;
         this.passwordHasher = passwordHasher;
+        this.tokenStore = tokenStore;
     }
 
     /** 验证码校验统一入口：错误与过期不区分提示，避免被用来探测验证码状态 */
@@ -73,21 +75,39 @@ public class AuthController {
         if (user == null) {
             throw ApiException.unauthorized("登录失败");
         }
+        if (!"ACTIVE".equals(user.getStatus())) {
+            throw ApiException.forbidden("账号已被禁用，请联系管理员");
+        }
+
+        // 登录成功才签发会话：之后所有请求只认这个 token
+        String token = tokenStore.issue(user.getUserId());
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", true);
+        result.put("token", token);
+        result.put("expiresIn", 7200);
         result.put("userId", user.getUserId());
         result.put("username", user.getUsername());
         result.put("realName", user.getRealName());
         result.put("role", user.getRole());
         result.put("roleName", UserService.getRoleName(user.getRole()));
         // 技师登录额外返回 techId，前端据此加载待接单列表
-        if ("TECHNICIAN".equals(user.getRole())) {
-            Technician tech = dataStore.getTechnicianByUserId(user.getUserId());
-            if (tech != null) {
-                result.put("techId", tech.getTechId());
-            }
+        Technician tech = "TECHNICIAN".equals(user.getRole())
+                ? dataStore.getTechnicianByUserId(user.getUserId()) : null;
+        if (tech != null) {
+            result.put("techId", tech.getTechId());
         }
         return result;
+    }
+
+    /** 登出：吊销当前会话，token 立即失效（不是只在前端删掉） */
+    @PostMapping("/logout")
+    public Map<String, Object> logout() {
+        TokenStore.Session session = AuthContext.current();
+        if (session != null) {
+            tokenStore.revoke(session.token());
+        }
+        return Map.of("success", true);
     }
 
     @PostMapping("/register")
@@ -134,12 +154,14 @@ public class AuthController {
         return result;
     }
 
+    /**
+     * 当前登录人的资料。
+     * 以前是 /api/profile?userId=2 —— 换个数字就能看别人，现在只返回自己。
+     */
     @GetMapping("/profile")
-    public Map<String, Object> profile(@RequestParam(required = false) Integer userId) {
-        if (userId == null) {
-            throw ApiException.badRequest("缺少userId");
-        }
-        User user = dataStore.getUserById(userId);
+    public Map<String, Object> profile() {
+        TokenStore.Session session = AuthContext.require();
+        User user = dataStore.getUserById(session.userId());
         if (user == null) {
             throw ApiException.notFound("用户不存在");
         }
@@ -151,6 +173,13 @@ public class AuthController {
         result.put("role", user.getRole());
         result.put("roleName", UserService.getRoleName(user.getRole()));
         result.put("status", user.getStatus());
+        // 技师角色带出 techId，前端刷新页面后才能接着加载待接单列表
+        if ("TECHNICIAN".equals(user.getRole())) {
+            Technician tech = dataStore.getTechnicianByUserId(user.getUserId());
+            if (tech != null) {
+                result.put("techId", tech.getTechId());
+            }
+        }
         return result;
     }
 
@@ -162,34 +191,52 @@ public class AuthController {
         if (newPassword == null || newPassword.isBlank()) {
             throw ApiException.badRequest("新密码不能为空");
         }
+        if (newPassword.length() < 6) {
+            throw ApiException.badRequest("新密码至少 6 位");
+        }
+        if (newPassword.length() > 64) {
+            throw ApiException.badRequest("新密码最多 64 位");
+        }
+
+        TokenStore.Session session = AuthContext.require();
+        int targetUserId;
 
         if ("adminReset".equals(action)) {
-            adminGuard.ensureAdmin(body.integer("adminUserId"));
-            Integer targetUserId = body.integer("targetUserId");
-            if (targetUserId == null) {
-                throw ApiException.badRequest("缺少必要参数");
-            }
-            User target = dataStore.getUserById(targetUserId);
+            // 管理员重置他人密码：先过管理员身份
+            AuthContext.requireAdmin();
+            Integer target = body.integer("targetUserId");
             if (target == null) {
-                throw ApiException.notFound("目标用户不存在");
-            }
-            target.setPassword(passwordHasher.encode(newPassword));
-            dataStore.updateUser(target);
-        } else {
-            Integer userId = body.integer("userId");
-            String oldPassword = body.str("oldPassword");
-            if (userId == null || oldPassword == null) {
                 throw ApiException.badRequest("缺少必要参数");
             }
-            User user = dataStore.getUserById(userId);
-            if (user == null) {
-                throw ApiException.notFound("用户不存在");
+            targetUserId = target;
+        } else {
+            // 自己改自己的：只认 token 里的 userId，body 里写别人的 id 也没用
+            targetUserId = session.userId();
+        }
+
+        User target = dataStore.getUserById(targetUserId);
+        if (target == null) {
+            throw ApiException.notFound("用户不存在");
+        }
+
+        if (!"adminReset".equals(action)) {
+            String oldPassword = body.str("oldPassword");
+            if (oldPassword == null || oldPassword.isBlank()) {
+                throw ApiException.badRequest("请输入原密码");
             }
-            if (!passwordHasher.matches(oldPassword, user.getPassword())) {
+            if (!passwordHasher.matches(oldPassword, target.getPassword())) {
                 throw ApiException.badRequest("原密码输入错误");
             }
-            user.setPassword(passwordHasher.encode(newPassword));
-            dataStore.updateUser(user);
+        }
+
+        target.setPassword(passwordHasher.encode(newPassword));
+        dataStore.updateUser(target);
+
+        // 改密后让该用户的其它会话立即失效：管理员重置则全部踢掉，本人改密保留当前会话
+        if ("adminReset".equals(action)) {
+            tokenStore.revokeAll(targetUserId);
+        } else {
+            tokenStore.revokeAllExcept(targetUserId, session.token());
         }
         return Map.of("success", true);
     }

@@ -85,3 +85,15 @@ CREATE TABLE IF NOT EXISTS captcha (
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_captcha_expire (expire_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图形验证码表';
+
+-- 登录会话：登录成功后下发 token，之后所有请求靠它证明身份
+--   为什么不直接把 userId 放前端：userId 是自增小整数，猜一个就能冒充别人。
+--   token 是 48 位随机串，且服务端可随时吊销（登出 / 改密 / 管理员禁用）。
+CREATE TABLE IF NOT EXISTS session_token (
+  token       CHAR(48)    NOT NULL PRIMARY KEY COMMENT '会话凭证，随登录返回',
+  user_id     INT         NOT NULL COMMENT '归属用户',
+  expire_at   DATETIME    NOT NULL COMMENT '过期时间，默认 2 小时，剩余不足 30 分钟自动续期',
+  create_time DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_token_user (user_id),
+  KEY idx_token_expire (expire_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='登录会话表';
