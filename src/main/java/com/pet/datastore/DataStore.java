@@ -6,6 +6,7 @@ import com.pet.entity.ServiceLog;
 import com.pet.entity.ServiceType;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -242,12 +243,33 @@ public class DataStore {
 
     // ==================== AppointOrder ====================
 
-    public void addAppointOrder(AppointOrder order) {
-        int id = insert("INSERT INTO appoint_order (user_id, tech_id, item_id, appoint_date, "
-                        + "time_slot, order_status) VALUES (?, ?, ?, ?, ?, ?)",
-                order.getUserId(), order.getTechId(), order.getItemId(),
-                order.getAppointDate(), order.getTimeSlot(), order.getOrderStatus());
-        order.setOrderId(id);
+    /**
+     * 新增预约单。
+     *
+     * 返回 false 表示撞上了 uk_active_slot 唯一索引，即同一技师同一时段
+     * 已经存在一个有效单（PENDING / IN_SERVICE）。上层据此回绝请求，
+     * 而不是让两个人同时抢到同一个时段。
+     */
+    public boolean addAppointOrder(AppointOrder order) {
+        try {
+            int id = insert("INSERT INTO appoint_order (user_id, tech_id, item_id, appoint_date, "
+                            + "time_slot, order_status) VALUES (?, ?, ?, ?, ?, ?)",
+                    order.getUserId(), order.getTechId(), order.getItemId(),
+                    order.getAppointDate(), order.getTimeSlot(), order.getOrderStatus());
+            order.setOrderId(id);
+            return true;
+        } catch (DuplicateKeyException e) {
+            return false;
+        }
+    }
+
+    /**
+     * 条件更新：仅当当前状态等于 from 时才改为 to。
+     * 返回受影响行数，0 表示状态已被别的请求改掉。
+     */
+    public int updateOrderStatusIfCurrent(int orderId, String from, String to) {
+        return jdbc.update("UPDATE appoint_order SET order_status = ? "
+                + "WHERE order_id = ? AND order_status = ?", to, orderId, from);
     }
 
     public AppointOrder getAppointOrderById(int orderId) {

@@ -5,6 +5,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -53,6 +55,19 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleNotFound(NoResourceFoundException e) {
         log.warn("接口不存在: /{}", e.getResourcePath());
         return ResponseEntity.status(404).body(fail("接口不存在：" + e.getResourcePath()));
+    }
+
+    /** 请求没带 Content-Type 或类型不被支持（例如空请求体且无 Content-Type） */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<Map<String, Object>> handleMediaType(HttpMediaTypeNotSupportedException e) {
+        log.warn("不支持的媒体类型: {}", e.getContentType());
+        return ResponseEntity.status(415).body(fail("请求需带 Content-Type: application/json"));
+    }
+
+    /** 用错 HTTP 方法，例如对只接受 POST 的接口发 GET */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<Map<String, Object>> handleMethod(HttpRequestMethodNotSupportedException e) {
+        return ResponseEntity.status(405).body(fail("该接口不支持 " + e.getMethod() + " 方法"));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

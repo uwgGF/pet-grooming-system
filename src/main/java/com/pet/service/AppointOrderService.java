@@ -1,6 +1,7 @@
 package com.pet.service;
 
 import com.pet.datastore.DataStore;
+import com.pet.support.Validators;
 import org.springframework.stereotype.Service;
 import com.pet.entity.*;
 import com.pet.support.MsgUtils;
@@ -64,12 +65,33 @@ public class AppointOrderService {
             System.out.println(error("  预约时段不能为空"));
             return null;
         }
-        if (dataStore.hasTimeConflict(techId, appointDate.trim(), timeSlot.trim())) {
-            System.out.println(error("  该技师在 " + appointDate.trim() + " " + timeSlot.trim() + " 时段已有预约，请选择其他时段"));
+        // 格式校验必须前置：非法日期直接进 SQL 的 DATE 列会抛数据库异常，
+        // 对外表现为 500「服务器内部错误」，实际是用户填错了格式。
+        if (!Validators.isIsoDate(appointDate)) {
+            System.out.println(error("  预约日期格式不正确，应为 yyyy-MM-dd"));
             return null;
         }
-        AppointOrder order = new AppointOrder(0, userId, techId, itemId, appointDate.trim(), timeSlot.trim(), "PENDING");
-        dataStore.addAppointOrder(order);
+        if (!Validators.isValidSlot(timeSlot)) {
+            System.out.println(error("  预约时段格式不正确，应为 HH:mm-HH:mm 且开始早于结束"));
+            return null;
+        }
+        String date = appointDate.trim();
+        String slot = timeSlot.trim();
+        if (Validators.isPastDate(date)) {
+            System.out.println(error("  不能预约已经过去的日期"));
+            return null;
+        }
+        if (dataStore.hasTimeConflict(techId, date, slot)) {
+            System.out.println(error("  该技师在 " + date + " " + slot + " 时段已有预约，请选择其他时段"));
+            return null;
+        }
+        AppointOrder order = new AppointOrder(0, userId, techId, itemId, date, slot, "PENDING");
+        // 唯一索引兜底：先查冲突再插入之间仍有并发窗口，
+        // 由数据库保证同一技师同一时段只存在一个有效单。
+        if (!dataStore.addAppointOrder(order)) {
+            System.out.println(error("  该时段刚被其他用户占下，请重新选择"));
+            return null;
+        }
         System.out.println(success("  预约成功！订单ID: " + order.getOrderId()));
         return order;
     }
@@ -91,23 +113,23 @@ public class AppointOrderService {
     }
 
     /** 宠主取消未接单预约 */
-    public void cancelOrder(int userId, int orderId) {
+    public boolean cancelOrder(int userId, int orderId) {
         AppointOrder order = dataStore.getAppointOrderById(orderId);
         if (order == null) {
             System.out.println(error("  订单不存在"));
-            return;
+            return false;
         }
         if (order.getUserId() != userId) {
             System.out.println(error("  无权操作他人订单"));
-            return;
+            return false;
         }
         if (!"PENDING".equals(order.getOrderStatus())) {
             System.out.println(error("  只能取消待接单状态的订单"));
-            return;
+            return false;
         }
-        order.setOrderStatus("CANCELLED");
-        dataStore.updateAppointOrder(order);
-        System.out.println(success("  订单已取消"));
+        // 条件更新：仅当状态确实是 PENDING 时才改成 CANCELLED，
+        // 并发下两个请求同时取消，只有一个会真正改动数据
+        return updateStatus(orderId, "PENDING", "CANCELLED", "  订单已取消");
     }
 
     /** 技师查看待接单预约 */
@@ -127,47 +149,71 @@ public class AppointOrderService {
     }
 
     /** 技师接收预约(待接单 -> 服务中) */
-    public void acceptOrder(int techId, int orderId) {
+    public boolean acceptOrder(int techId, int orderId) {
         AppointOrder order = dataStore.getAppointOrderById(orderId);
         if (order == null) {
             System.out.println(error("  订单不存在"));
-            return;
+            return false;
         }
         if (order.getTechId() != techId) {
             System.out.println(error("  该订单不属于您"));
-            return;
+            return false;
         }
         if (!"PENDING".equals(order.getOrderStatus())) {
             System.out.println(error("  只能接收待接单状态的订单"));
-            return;
+            return false;
         }
-        order.setOrderStatus("IN_SERVICE");
-        dataStore.updateAppointOrder(order);
-        System.out.println(success("  已接单，订单进入服务中状态"));
+        // 条件更新：仅当状态确实是 PENDING 时才改成 IN_SERVICE
+        return updateStatus(orderId, "PENDING", "IN_SERVICE", "  已接单，订单进入服务中状态");
     }
 
     /** 技师标记服务完成(服务中 -> 已完成)，同步生成服务流水 */
-    public void completeOrder(int techId, int orderId) {
+    public boolean completeOrder(int techId, int orderId) {
         AppointOrder order = dataStore.getAppointOrderById(orderId);
         if (order == null) {
             System.out.println(error("  订单不存在"));
-            return;
+            return false;
         }
         if (order.getTechId() != techId) {
             System.out.println(error("  该订单不属于您"));
-            return;
+            return false;
         }
         if (!"IN_SERVICE".equals(order.getOrderStatus())) {
             System.out.println(error("  只能完成服务中状态的订单"));
-            return;
+            return false;
+        }
+        // 条件更新：把期望的原状态写进 WHERE，靠数据库保证只有真正完成
+        // 状态迁移的那一次才会生效。并发下两个请求同时到达，也只有一个能改成功，
+        // 避免同一订单被记两次流水。
+        int affected = dataStore.updateOrderStatusIfCurrent(orderId, "IN_SERVICE", "COMPLETED");
+        if (affected == 0) {
+            System.out.println(error("  订单状态已被其他操作改变，请刷新后重试"));
+            return false;
         }
         order.setOrderStatus("COMPLETED");
-        dataStore.updateAppointOrder(order);
         ServiceItem item = dataStore.getServiceItemById(order.getItemId());
         double price = item != null ? item.getPrice() : 0;
         ServiceLog log = new ServiceLog(0, orderId, LocalDateTime.now().format(FMT), price);
         dataStore.addServiceLog(log);
         System.out.println(success("  服务已完成！订单ID: " + orderId + "，消费金额: " + highlight(price + "元")));
+        return true;
+    }
+
+    /**
+     * 带原状态条件的更新：只有库里状态仍等于 from 时才改成 to。
+     *
+     * 返回 false 表示状态已被别的请求改掉，调用方要据此返回失败。
+     * 之前这里只是打印一行日志然后 return，接口层无从判断成败，一律回 success:true，
+     * 于是「对已完成的订单再接单」也会得到一个成功响应，但数据根本没变。
+     */
+    private boolean updateStatus(int orderId, String from, String to, String doneMsg) {
+        int affected = dataStore.updateOrderStatusIfCurrent(orderId, from, to);
+        if (affected == 0) {
+            System.out.println(error("  订单状态已被其他操作改变，请刷新后重试"));
+            return false;
+        }
+        System.out.println(success(doneMsg));
+        return true;
     }
 
     /** 技师查看个人历史服务台账 */

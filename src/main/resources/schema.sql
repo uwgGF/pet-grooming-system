@@ -52,9 +52,17 @@ CREATE TABLE IF NOT EXISTS appoint_order (
   order_status VARCHAR(20) NOT NULL DEFAULT 'PENDING'
                COMMENT 'PENDING/IN_SERVICE/COMPLETED/CANCELLED',
   create_time  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  -- 有效占位标识：只有 PENDING / IN_SERVICE 参与唯一性，已完成或已取消为 NULL（NULL 不冲突）
+  -- 作用：并发下单时靠数据库拦住「同一技师同一时段两张有效单」，
+  --       Java 端的先查后插存在竞态窗口，单靠它挡不住。
+  active_slot  VARCHAR(64) GENERATED ALWAYS AS (
+                 CASE WHEN order_status IN ('PENDING','IN_SERVICE')
+                   THEN CONCAT(tech_id, '|', appoint_date, '|', time_slot) END
+               ) STORED COMMENT '有效时段占位，用于唯一约束',
   KEY idx_user (user_id),
   KEY idx_tech_date_slot (tech_id, appoint_date, time_slot),
-  KEY idx_status (order_status)
+  KEY idx_status (order_status),
+  UNIQUE KEY uk_active_slot (active_slot)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='预约订单表';
 
 CREATE TABLE IF NOT EXISTS service_log (

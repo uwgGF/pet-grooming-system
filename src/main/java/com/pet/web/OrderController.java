@@ -3,6 +3,7 @@ package com.pet.web;
 import com.pet.datastore.DataStore;
 import com.pet.entity.AppointOrder;
 import com.pet.service.AppointOrderService;
+import com.pet.support.Validators;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -78,10 +79,20 @@ public class OrderController {
         if (userId == null || techId == null || itemId == null || date == null || slot == null) {
             throw ApiException.badRequest("预约参数不完整");
         }
-        // 时段冲突、日期合法性等规则都在 service 层，失败返回 null
+        // 格式问题在这里给出精确提示；业务规则（在岗、冲突、过去时间）仍在 service 层
+        if (!Validators.isIsoDate(date)) {
+            throw ApiException.badRequest("预约日期格式不正确，应为 yyyy-MM-dd");
+        }
+        if (!Validators.isValidSlot(slot)) {
+            throw ApiException.badRequest("预约时段格式不正确，应为 HH:mm-HH:mm 且开始早于结束");
+        }
+        if (Validators.isPastDate(date)) {
+            throw ApiException.badRequest("不能预约已经过去的日期");
+        }
+        // 时段冲突、技师离岗等规则都在 service 层，失败返回 null
         AppointOrder order = orderService.createOrder(userId, techId, itemId, date, slot);
         if (order == null) {
-            throw ApiException.badRequest("预约失败");
+            throw ApiException.badRequest("预约失败，请确认该技师时段未被占用");
         }
         return Map.of("success", true, "orderId", order.getOrderId());
     }
@@ -97,7 +108,9 @@ public class OrderController {
         if (order == null || order.getUserId() != userId) {
             throw ApiException.forbidden("无权操作此订单");
         }
-        orderService.cancelOrder(userId, orderId);
+        if (!orderService.cancelOrder(userId, orderId)) {
+            throw ApiException.badRequest("当前订单状态不允许取消");
+        }
         return Map.of("success", true);
     }
 
@@ -108,7 +121,9 @@ public class OrderController {
             throw ApiException.badRequest("缺少参数");
         }
         requireOwnOrderOfTech(techId, orderId);
-        orderService.acceptOrder(techId, orderId);
+        if (!orderService.acceptOrder(techId, orderId)) {
+            throw ApiException.badRequest("当前订单状态不允许接单");
+        }
         return Map.of("success", true);
     }
 
@@ -119,7 +134,9 @@ public class OrderController {
             throw ApiException.badRequest("缺少参数");
         }
         requireOwnOrderOfTech(techId, orderId);
-        orderService.completeOrder(techId, orderId);
+        if (!orderService.completeOrder(techId, orderId)) {
+            throw ApiException.badRequest("当前订单状态不允许完工");
+        }
         return Map.of("success", true);
     }
 

@@ -4,6 +4,7 @@ import com.pet.datastore.DataStore;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.service.UserService;
+import com.pet.support.Validators;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -65,11 +66,29 @@ public class AuthController {
     @PostMapping("/register")
     public Map<String, Object> register(@RequestBody Map<String, Object> payload) {
         Body body = Body.of(payload);
+        String username = body.str("username");
+        String password = body.str("password");
+        String realName = body.str("realName");
+        String phone = body.str("phone");
+
+        // 公开注册是外部入口，校验不能只靠前端，否则弱口令与假手机号会直接入库
+        if (username == null || username.trim().length() < 3) {
+            throw ApiException.badRequest("账号至少 3 个字符");
+        }
+        if (password == null || password.length() < 6) {
+            throw ApiException.badRequest("密码至少 6 位");
+        }
+        if (realName == null || realName.trim().isEmpty()) {
+            throw ApiException.badRequest("请填写姓名");
+        }
+        if (!Validators.isPhone(phone)) {
+            throw ApiException.badRequest("手机号格式不正确");
+        }
+
         // 公开注册只能是宠主，技师与管理员由后台创建
-        User user = userService.register(body.str("username"), body.str("password"),
-                body.str("realName"), body.str("phone"), "OWNER");
+        User user = userService.register(username, password, realName, phone, "OWNER");
         if (user == null) {
-            throw ApiException.badRequest("注册失败");
+            throw ApiException.badRequest("注册失败，账号可能已被占用");
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", true);
