@@ -5,6 +5,7 @@ import com.pet.entity.ServiceItem;
 import com.pet.entity.ServiceType;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
+import com.pet.support.PasswordHasher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -23,9 +24,15 @@ public class DataInitializer implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
 
     private final DataStore dataStore;
+    private final PasswordHasher passwordHasher;
 
-    public DataInitializer(DataStore dataStore) {
+    public DataInitializer(DataStore dataStore, PasswordHasher passwordHasher) {
         this.dataStore = dataStore;
+        this.passwordHasher = passwordHasher;
+    }
+
+    private User seed(String username, String rawPassword, String realName, String phone, String role) {
+        return new User(0, username, passwordHasher.encode(rawPassword), realName, phone, role, "ACTIVE");
     }
 
     @Override
@@ -36,11 +43,12 @@ public class DataInitializer implements ApplicationRunner {
         }
         log.info("检测到空库，开始写入演示数据");
 
-        User admin = new User(0, "admin", "admin123", "管理员", "13800000000", "ADMIN", "ACTIVE");
-        User owner1 = new User(0, "user1", "123456", "张三", "13800000001", "OWNER", "ACTIVE");
-        User owner2 = new User(0, "user2", "123456", "李四", "13800000002", "OWNER", "ACTIVE");
-        User techUser1 = new User(0, "tech1", "123456", "王师傅", "13800000003", "TECHNICIAN", "ACTIVE");
-        User techUser2 = new User(0, "tech2", "123456", "李师傅", "13800000004", "TECHNICIAN", "ACTIVE");
+        // 种子账号同样走 BCrypt，库里不出现任何明文密码
+        User admin = seed("admin", "admin123", "管理员", "13800000000", "ADMIN");
+        User owner1 = seed("user1", "123456", "张三", "13800000001", "OWNER");
+        User owner2 = seed("user2", "123456", "李四", "13800000002", "OWNER");
+        User techUser1 = seed("tech1", "123456", "王师傅", "13800000003", "TECHNICIAN");
+        User techUser2 = seed("tech2", "123456", "李师傅", "13800000004", "TECHNICIAN");
         for (User user : new User[]{admin, owner1, owner2, techUser1, techUser2}) {
             dataStore.addUser(user);
         }

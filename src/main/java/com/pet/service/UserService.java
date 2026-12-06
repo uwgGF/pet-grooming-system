@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.support.MsgUtils;
+import com.pet.support.PasswordHasher;
 import java.util.List;
 import static com.pet.support.MsgUtils.*;
 
@@ -20,13 +21,17 @@ public class UserService {
     /** 数据访问层由 Spring 注入，业务代码只依赖其方法语义 */
     private final DataStore dataStore;
 
+    /** 密码一律经这里哈希，业务层不出现明文落库 */
+    private final PasswordHasher passwordHasher;
+
     /** 与建表语句保持一致的长度上限（users 表 varchar(50)/(64)/(50)/(20)） */
     private static final int USERNAME_MAX = 50;
     private static final int PASSWORD_MAX = 64;
     private static final int NAME_MAX = 50;
 
-    public UserService(DataStore dataStore) {
+    public UserService(DataStore dataStore, PasswordHasher passwordHasher) {
         this.dataStore = dataStore;
+        this.passwordHasher = passwordHasher;
     }
 
     /**
@@ -59,7 +64,7 @@ public class UserService {
             System.out.println(error("  该账号已被注册，请更换账号"));
             return null;
         }
-        User user = new User(0, username.trim(), password.trim(),
+        User user = new User(0, username.trim(), passwordHasher.encode(password),
                 realName != null ? realName.trim() : "",
                 phone != null ? phone.trim() : "", role, "ACTIVE");
         try {
@@ -95,9 +100,15 @@ public class UserService {
             System.out.println(error("  账号不存在"));
             return null;
         }
-        if (!user.getPassword().equals(password.trim())) {
+        if (!passwordHasher.matches(password, user.getPassword())) {
             System.out.println(error("  密码错误"));
             return null;
+        }
+        // 老数据是明文存的：登录成功后立刻就地升级为哈希，用户无感
+        if (!passwordHasher.isHashed(user.getPassword())) {
+            user.setPassword(passwordHasher.encode(password));
+            dataStore.updateUser(user);
+            System.out.println(warn("  该账号密码已升级为 BCrypt 哈希存储"));
         }
         if ("DISABLED".equals(user.getStatus())) {
             System.out.println(error("  该账号已被禁用，请联系管理员"));
@@ -149,7 +160,7 @@ public class UserService {
             System.out.println(error("  用户不存在"));
             return false;
         }
-        if (!user.getPassword().equals(oldPassword)) {
+        if (!passwordHasher.matches(oldPassword, user.getPassword())) {
             System.out.println(error("  原密码输入错误"));
             return false;
         }
@@ -157,7 +168,7 @@ public class UserService {
             System.out.println(error("  新密码不能为空"));
             return false;
         }
-        user.setPassword(newPassword.trim());
+        user.setPassword(passwordHasher.encode(newPassword));
         dataStore.updateUser(user);
         System.out.println(success("  密码修改成功，请牢记新密码"));
         return true;
@@ -174,7 +185,7 @@ public class UserService {
             System.out.println(error("  新密码不能为空"));
             return false;
         }
-        user.setPassword(newPassword.trim());
+        user.setPassword(passwordHasher.encode(newPassword));
         dataStore.updateUser(user);
         System.out.println(success("  用户 " + highlight(user.getUsername()) + " 的密码已重置"));
         return true;

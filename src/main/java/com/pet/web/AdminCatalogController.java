@@ -5,6 +5,7 @@ import com.pet.entity.ServiceItem;
 import com.pet.entity.ServiceType;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
+import com.pet.support.PasswordHasher;
 import com.pet.support.Validators;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,10 +28,13 @@ public class AdminCatalogController {
 
     private final DataStore dataStore;
     private final AdminGuard adminGuard;
+    private final PasswordHasher passwordHasher;
 
-    public AdminCatalogController(DataStore dataStore, AdminGuard adminGuard) {
+    public AdminCatalogController(DataStore dataStore, AdminGuard adminGuard,
+                                 PasswordHasher passwordHasher) {
         this.dataStore = dataStore;
         this.adminGuard = adminGuard;
+        this.passwordHasher = passwordHasher;
     }
 
     // ==================== 洗护分类 ====================
@@ -257,7 +261,7 @@ public class AdminCatalogController {
                 throw ApiException.badRequest("该账号已存在");
             }
             // 技师是「用户账号 + 技师档案」两张表，一起建
-            User techUser = new User(0, username.trim(), password.trim(),
+            User techUser = new User(0, username.trim(), passwordHasher.encode(password),
                     techName, techPhone, "TECHNICIAN", "ACTIVE");
             dataStore.addUser(techUser);
             Technician tech = new Technician(0, techUser.getUserId(),

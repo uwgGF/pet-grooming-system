@@ -42,10 +42,11 @@ public class User {
 
     @Override
     public String toString() {
+        // 密码不进日志：实体一旦被打进日志/异常堆栈，就等于把凭据写进了文件
         return "User{" +
                 "userId=" + userId +
                 ", username='" + username + '\'' +
-                ", password='" + password + '\'' +
+                ", password='***'" +
                 ", realName='" + realName + '\'' +
                 ", phone='" + phone + '\'' +
                 ", role='" + role + '\'' +

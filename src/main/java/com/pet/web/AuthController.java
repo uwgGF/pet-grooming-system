@@ -5,6 +5,7 @@ import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.service.UserService;
 import com.pet.support.CaptchaStore;
+import com.pet.support.PasswordHasher;
 import com.pet.support.Validators;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -29,13 +30,15 @@ public class AuthController {
     private final DataStore dataStore;
     private final AdminGuard adminGuard;
     private final CaptchaStore captchaStore;
+    private final PasswordHasher passwordHasher;
 
     public AuthController(UserService userService, DataStore dataStore, AdminGuard adminGuard,
-                          CaptchaStore captchaStore) {
+                          CaptchaStore captchaStore, PasswordHasher passwordHasher) {
         this.userService = userService;
         this.dataStore = dataStore;
         this.adminGuard = adminGuard;
         this.captchaStore = captchaStore;
+        this.passwordHasher = passwordHasher;
     }
 
     /** 验证码校验统一入口：错误与过期不区分提示，避免被用来探测验证码状态 */
@@ -170,7 +173,7 @@ public class AuthController {
             if (target == null) {
                 throw ApiException.notFound("目标用户不存在");
             }
-            target.setPassword(newPassword.trim());
+            target.setPassword(passwordHasher.encode(newPassword));
             dataStore.updateUser(target);
         } else {
             Integer userId = body.integer("userId");
@@ -182,10 +185,10 @@ public class AuthController {
             if (user == null) {
                 throw ApiException.notFound("用户不存在");
             }
-            if (!user.getPassword().equals(oldPassword)) {
+            if (!passwordHasher.matches(oldPassword, user.getPassword())) {
                 throw ApiException.badRequest("原密码输入错误");
             }
-            user.setPassword(newPassword.trim());
+            user.setPassword(passwordHasher.encode(newPassword));
             dataStore.updateUser(user);
         }
         return Map.of("success", true);

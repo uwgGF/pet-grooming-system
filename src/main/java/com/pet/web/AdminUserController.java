@@ -4,6 +4,7 @@ import com.pet.datastore.DataStore;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.service.UserService;
+import com.pet.support.PasswordHasher;
 import com.pet.support.Validators;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -26,10 +27,13 @@ public class AdminUserController {
 
     private final DataStore dataStore;
     private final AdminGuard adminGuard;
+    private final PasswordHasher passwordHasher;
 
-    public AdminUserController(DataStore dataStore, AdminGuard adminGuard) {
+    public AdminUserController(DataStore dataStore, AdminGuard adminGuard,
+                               PasswordHasher passwordHasher) {
         this.dataStore = dataStore;
         this.adminGuard = adminGuard;
+        this.passwordHasher = passwordHasher;
     }
 
     @GetMapping
@@ -101,7 +105,7 @@ public class AdminUserController {
         if (dataStore.getUserByUsername(username.trim()) != null) {
             throw ApiException.badRequest("该账号已存在");
         }
-        User user = new User(0, username.trim(), password.trim(),
+        User user = new User(0, username.trim(), passwordHasher.encode(password),
                 body.str("realName", "").trim(), newPhone,
                 body.str("role", "OWNER"), "ACTIVE");
         dataStore.addUser(user);
@@ -167,7 +171,8 @@ public class AdminUserController {
         }
         String password = body.str("password");
         if (password != null && !password.isBlank()) {
-            target.setPassword(password.trim());
+            // 后台改密码同样走哈希，否则这里会成为绕过加密的入口
+            target.setPassword(passwordHasher.encode(password));
         }
         String realName = body.str("realName");
         if (realName != null && !realName.isBlank()) {
