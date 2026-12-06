@@ -6,11 +6,20 @@ import com.pet.entity.ServiceType;
 import com.pet.entity.Technician;
 import com.pet.entity.User;
 import com.pet.support.PasswordHasher;
+import com.pet.support.PasswordPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.SecureRandom;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * 演示数据初始化
@@ -24,16 +33,60 @@ public class DataInitializer implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
 
     /**
-     * 演示账号口令：12 位随机生成，含大小写字母、数字、符号，符合 PasswordPolicy。
+     * 演示账号口令：首次灌数据时随机生成，只写进本机的 config/demo-accounts.txt（已被 .gitignore 排除）
+     * 并打印到启动日志，源码与仓库里不保存任何明文口令。
      *
-     * 落在源码里只因为这是课程演示项目、库里每次重建都要能直接登录；
-     * 真实部署应改为从环境变量或密钥管理读取，并要求首次登录后强制改密。
+     * 早期版本把 12 位随机口令写死在这里，等于把演示账号的钥匙挂在公开仓库上——
+     * 那些口令已经轮换作废，现在的做法是每次空库初始化都生成新的。
      */
-    private static final String PWD_ADMIN = "<removed>";
-    private static final String PWD_USER1 = "<removed>";
-    private static final String PWD_USER2 = "<removed>";
-    private static final String PWD_TECH1 = "<removed>";
-    private static final String PWD_TECH2 = "<removed>";
+    private static final String CRED_FILE = "config/demo-accounts.txt";
+    private static final String SYMBOLS = "@#%^+=_-";
+    private static final String ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+    private final SecureRandom random = new SecureRandom();
+
+    /** 生成 12 位口令，保证同时含有大写、小写、数字、符号，满足 PasswordPolicy */
+    private String randomPassword() {
+        while (true) {
+            StringBuilder sb = new StringBuilder();
+            sb.append(ALPHABET.charAt(random.nextInt(26)));                 // 大写
+            sb.append(ALPHABET.charAt(26 + random.nextInt(26)));            // 小写
+            sb.append(ALPHABET.charAt(52 + random.nextInt(10)));            // 数字
+            sb.append(SYMBOLS.charAt(random.nextInt(SYMBOLS.length())));    // 符号
+            for (int i = 0; i < 8; i++) {
+                String pool = ALPHABET + SYMBOLS;
+                sb.append(pool.charAt(random.nextInt(pool.length())));
+            }
+            // 打散，避免前四位固定是「大写+小写+数字+符号」
+            char[] chars = sb.toString().toCharArray();
+            for (int i = chars.length - 1; i > 0; i--) {
+                int j = random.nextInt(i + 1);
+                char tmp = chars[i];
+                chars[i] = chars[j];
+                chars[j] = tmp;
+            }
+            String pwd = new String(chars);
+            if (PasswordPolicy.validate(pwd) == null) {
+                return pwd;
+            }
+        }
+    }
+
+    /** 把本轮生成的账号口令落到本机文件，方便演示时查；文件不入库 */
+    private void writeCredentials(Map<String, String> accounts) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# 演示账号口令（首次启动随机生成，本文件不入库）\n");
+        sb.append("# 忘记口令时：删掉该用户后重启，或让管理员在后台重置\n\n");
+        accounts.forEach((user, pwd) -> sb.append(String.format("%-6s %s%n", user, pwd)));
+        try {
+            Path path = Paths.get(CRED_FILE);
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, sb.toString(), StandardCharsets.UTF_8);
+            log.info("演示账号口令已写入 {}（该文件不进版本库）", path.toAbsolutePath());
+        } catch (Exception e) {
+            log.warn("演示账号口令写文件失败（{}），请从上面的日志里抄录", e.getMessage());
+        }
+    }
 
     private final DataStore dataStore;
     private final PasswordHasher passwordHasher;
@@ -55,15 +108,24 @@ public class DataInitializer implements ApplicationRunner {
         }
         log.info("检测到空库，开始写入演示数据");
 
+        // 种子账号口令现生成现用：源码里不再有明文，仓库被看到也拿不到口令
+        Map<String, String> accounts = new LinkedHashMap<>();
+        accounts.put("admin", randomPassword());
+        accounts.put("user1", randomPassword());
+        accounts.put("user2", randomPassword());
+        accounts.put("tech1", randomPassword());
+        accounts.put("tech2", randomPassword());
+
         // 种子账号同样走 BCrypt，库里不出现任何明文密码
-        User admin = seed("admin", PWD_ADMIN, "管理员", "13800000000", "ADMIN");
-        User owner1 = seed("user1", PWD_USER1, "张三", "13800000001", "OWNER");
-        User owner2 = seed("user2", PWD_USER2, "李四", "13800000002", "OWNER");
-        User techUser1 = seed("tech1", PWD_TECH1, "王师傅", "13800000003", "TECHNICIAN");
-        User techUser2 = seed("tech2", PWD_TECH2, "李师傅", "13800000004", "TECHNICIAN");
+        User admin = seed("admin", accounts.get("admin"), "管理员", "13800000000", "ADMIN");
+        User owner1 = seed("user1", accounts.get("user1"), "张三", "13800000001", "OWNER");
+        User owner2 = seed("user2", accounts.get("user2"), "李四", "13800000002", "OWNER");
+        User techUser1 = seed("tech1", accounts.get("tech1"), "王师傅", "13800000003", "TECHNICIAN");
+        User techUser2 = seed("tech2", accounts.get("tech2"), "李师傅", "13800000004", "TECHNICIAN");
         for (User user : new User[]{admin, owner1, owner2, techUser1, techUser2}) {
             dataStore.addUser(user);
         }
+        writeCredentials(accounts);
 
         ServiceType basic = new ServiceType(0, "基础洗护", "日常清洁护理");
         ServiceType beauty = new ServiceType(0, "美容造型", "专业造型设计");

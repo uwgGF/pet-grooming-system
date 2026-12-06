@@ -33,3 +33,7 @@ desktop.ini
 # （仓库里只放签好的服务端证书和对外分发的 CA 公钥证书 certs/pet-ca.cer）
 certs/*.p12
 certs/*.csr
+
+# 本机私密配置与演示账号口令
+config/secrets.properties
+config/demo-accounts.txt

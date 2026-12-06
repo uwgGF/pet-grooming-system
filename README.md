@@ -119,35 +119,43 @@ entity                   ← 实体模型
 
 ```sql
 CREATE DATABASE IF NOT EXISTS pet_grooming DEFAULT CHARACTER SET utf8mb4;
-CREATE USER IF NOT EXISTS 'pet_app'@'localhost' IDENTIFIED BY '<removed>';
+CREATE USER IF NOT EXISTS 'pet_app'@'localhost' IDENTIFIED BY '<你设定的口令>';
 GRANT ALL PRIVILEGES ON pet_grooming.* TO 'pet_app'@'localhost';
 FLUSH PRIVILEGES;
 ```
 
-改用别的账号密码也没问题，见下一步。
+口令自己生成一个（建议 12 位以上、含大小写与符号），下一步填进本机私密配置。
 
-### 2. 配置连接
+### 2. 本机私密配置（口令不进仓库）
 
-默认读 `src/main/resources/application.yml` 里的 `pet_app / <removed>`。
-不想改文件就用环境变量或启动参数覆盖：
+`application.yml` 里不写任何口令：数据库口令与证书库口令都从环境变量
+`DB_PASSWORD`、`KEYSTORE_PASSWORD` 读取。在仓库根目录建 `config/secrets.properties`
+（`.gitignore` 已排除，不会被提交）：
+
+```properties
+db.password=<上一步设定的库口令>
+keystore.password=<证书库口令，见「HTTPS 与证书」一节>
+```
+
+`run-local.sh` 会读取这个文件并注入环境变量，所以记得给它执行权限：
 
 ```bash
-# 环境变量
-DB_USER=root DB_PASSWORD=你的密码 ./mvnw spring-boot:run
-
-# 或命令行参数
-java -jar target/pet-grooming-system-1.0.0.jar --spring.datasource.password=你的密码
+chmod +x run-local.sh
 ```
+
+为什么绕这一层：仓库是公开的，口令写进 `application.yml` 就等于公开；
+但项目又要能被人克隆下来就跑，不能要求对方先搭一套密钥管理系统。
+所以把口令收在「本机文件 + 环境变量」这一层，代码里只留变量名。
 
 ### 3. 运行
 
 ```bash
-./mvnw spring-boot:run          # Git Bash / macOS / Linux
-mvnw.cmd spring-boot:run        # Windows cmd / PowerShell
-
-# 或者先打包再跑
+# 打包后用它启动（会自动注入下面那两个环境变量）
 ./mvnw clean package -DskipTests
-java -jar target/pet-grooming-system-1.0.0.jar
+./run-local.sh
+
+# 也可以直接用 maven 跑，但要自己带上环境变量
+DB_PASSWORD=... KEYSTORE_PASSWORD=... ./mvnw spring-boot:run
 ```
 
 浏览器打开 <https://localhost:8899>
@@ -161,18 +169,16 @@ java -jar target/pet-grooming-system-1.0.0.jar
 
 ### 演示账号
 
-密码为 12 位随机生成，含大小写字母、数字与符号，满足下方的密码复杂度规则。
+账号固定为 `admin` / `user1` / `user2` / `tech1` / `tech2`，**口令不写死在任何地方**：
+空库首次启动时随机生成 12 位（含大小写字母、数字、符号，满足下方的复杂度规则），
+写入本机 `config/demo-accounts.txt`（已被 `.gitignore` 排除）并打印到启动日志。
 
-| 角色 | 用户名 | 密码 |
-|---|---|---|
-| 管理员 | `admin` | `<removed>` |
-| 宠主 | `user1` | `<removed>` |
-| 宠主 | `user2` | `<removed>` |
-| 技师 | `tech1` | `<removed>` |
-| 技师 | `tech2` | `<removed>` |
+```bash
+cat config/demo-accounts.txt
+```
 
-这些口令写在 `DataInitializer` 里，只用于本地演示与答辩——库里存的是 BCrypt 哈希，
-明文仅出现在源码与本文档，真实部署应改为从环境变量读取并强制首次登录改密。
+忘了口令：让管理员在后台「重置密码」，或删掉该账号后重建。
+早期版本曾把口令写死在 `DataInitializer` 与本文档里，那批口令已全部轮换作废。
 
 ### 密码复杂度规则
 
@@ -523,22 +529,22 @@ Pet Grooming Local CA（本地根证书，自签，CA:true）
 ```bash
 # 1) 生成新的服务端密钥与请求（也可以沿用现有 keystore 里的私钥）
 keytool -genkeypair -alias pet-grooming -keyalg RSA -keysize 2048 -storetype PKCS12 \
-  -keystore src/main/resources/keystore.p12 -storepass <removed> \
+  -keystore src/main/resources/keystore.p12 -storepass <证书库口令> \
   -dname "CN=10.200.139.156, OU=IT, O=PetGrooming, C=CN"
 
 # 2) 由本地 CA 签发，SAN 换成新的 IP
 keytool -certreq -alias pet-grooming -keystore src/main/resources/keystore.p12 \
-  -storepass <removed> -file certs/server.csr
-keytool -gencert -alias pet-ca -keystore certs/pet-ca.p12 -storepass <removed> \
+  -storepass <证书库口令> -file certs/server.csr
+keytool -gencert -alias pet-ca -keystore certs/pet-ca.p12 -storepass <CA 库口令> \
   -infile certs/server.csr -outfile certs/server.cer -rfc -validity 3650 \
   -ext SAN=IP:10.200.139.156,IP:127.0.0.1,DNS:localhost \
   -ext EKU=serverAuth -ext KU=digitalSignature,keyEncipherment
 
 # 3) 导入（先 CA 后服务端证书，顺序不能反）
 keytool -importcert -alias pet-ca -keystore src/main/resources/keystore.p12 \
-  -storepass <removed> -file certs/pet-ca.cer -noprompt
+  -storepass <证书库口令> -file certs/pet-ca.cer -noprompt
 keytool -importcert -alias pet-grooming -keystore src/main/resources/keystore.p12 \
-  -storepass <removed> -file certs/server.cer
+  -storepass <证书库口令> -file certs/server.cer
 ```
 
 如果连根证书也重新生成了（比如私钥丢了），设备必须重新安装一次新的根证书。
