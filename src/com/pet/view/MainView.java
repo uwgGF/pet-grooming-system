@@ -26,7 +26,7 @@ public class MainView {
 
     /** 系统启动入口 */
     public void start() {
-        DataStore.initTestData();
+        DataStore.initDatabase();
         printBanner();
 
         while (true) {

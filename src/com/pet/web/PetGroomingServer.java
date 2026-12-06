@@ -27,7 +27,7 @@ public class PetGroomingServer {
     private HttpServer server;
 
     public void start(int port) throws IOException {
-        DataStore.initTestData();
+        DataStore.initDatabase();
         server = HttpServer.create(new InetSocketAddress(port), 0);
 
         // 静态页面
@@ -871,6 +871,16 @@ public class PetGroomingServer {
                 techList.add(m);
             }
             stats.put("techStats", techList);
+
+            // 分类营收：service_log → appoint_order → service_item → service_type 四表 JOIN
+            List<Map<String, Object>> revenueList = new ArrayList<>();
+            for (Map.Entry<String, Double> e : DataStore.getRevenueByType().entrySet()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("typeName", e.getKey());
+                m.put("revenue", e.getValue());
+                revenueList.add(m);
+            }
+            stats.put("categoryRevenue", revenueList);
 
             sendJson(exchange, 200, mapToJson(stats));
         }

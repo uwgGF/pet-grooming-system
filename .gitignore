@@ -10,7 +10,10 @@ _build_test/
 *.iws
 .vscode/
 
-# 数据库运行时日志（保留 src/com/pet/datastore/pet.db 作为演示数据）
+# 数据库连接配置（含本机密码，不纳入版本控制）
+config/db.properties
+
+# 数据库运行时日志
 *.db-journal
 *.db-wal
 *.db-shm

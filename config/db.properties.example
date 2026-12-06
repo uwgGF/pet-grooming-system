@@ -1,0 +1,7 @@
+# 数据库连接配置
+# 复制本文件为 db.properties 后填入本机 MySQL 的账号密码
+# db.properties 已被 .gitignore 排除，不会上传
+
+db.url=jdbc:mysql://localhost:3306/pet_grooming?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+db.username=root
+db.password=你的密码

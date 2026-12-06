@@ -1,358 +1,798 @@
 package com.pet.datastore;
 
 import com.pet.entity.*;
+
+import java.sql.*;
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
- * 内存数据存储工具类
- * 五层架构核心枢纽层，使用静态Map容器存放全部实体数据
- * 统一封装内存CRUD、条件筛选、关联查询、聚合统计方法
+ * 数据访问层（MySQL 实现）
+ *
+ * 对外暴露六类实体的增删改查与聚合统计方法，service 层只依赖本类的静态方法，
+ * 不感知底层存储。主键由数据库 AUTO_INCREMENT 生成，插入后回填到实体对象上。
+ *
+ * 全部 SQL 使用 PreparedStatement 参数化，避免拼接注入。
  */
 public class DataStore {
 
-    // ==================== 静态Map容器(模拟6张数据表) ====================
-    private static final Map<Integer, User> userMap = new LinkedHashMap<>();
-    private static final Map<Integer, ServiceType> serviceTypeMap = new LinkedHashMap<>();
-    private static final Map<Integer, ServiceItem> serviceItemMap = new LinkedHashMap<>();
-    private static final Map<Integer, Technician> technicianMap = new LinkedHashMap<>();
-    private static final Map<Integer, AppointOrder> appointOrderMap = new LinkedHashMap<>();
-    private static final Map<Integer, ServiceLog> serviceLogMap = new LinkedHashMap<>();
+    // ==================== 内部工具 ====================
 
-    // ==================== 全局自增ID生成器 ====================
-    private static int userIdCounter = 1;
-    private static int typeIdCounter = 1;
-    private static int itemIdCounter = 1;
-    private static int techIdCounter = 1;
-    private static int orderIdCounter = 1;
-    private static int logIdCounter = 1;
+    /** 把 ResultSet 当前行映射为 User */
+    private static User mapUser(ResultSet rs) throws SQLException {
+        return new User(
+                rs.getInt("user_id"),
+                rs.getString("username"),
+                rs.getString("password"),
+                rs.getString("real_name"),
+                rs.getString("phone"),
+                rs.getString("role"),
+                rs.getString("status"));
+    }
 
-    // ==================== ID生成方法 ====================
-    public static int generateUserId() { return userIdCounter++; }
-    public static int generateTypeId() { return typeIdCounter++; }
-    public static int generateItemId() { return itemIdCounter++; }
-    public static int generateTechId() { return techIdCounter++; }
-    public static int generateOrderId() { return orderIdCounter++; }
-    public static int generateLogId() { return logIdCounter++; }
+    private static ServiceType mapServiceType(ResultSet rs) throws SQLException {
+        return new ServiceType(
+                rs.getInt("type_id"),
+                rs.getString("type_name"),
+                rs.getString("description"));
+    }
 
-    // ==================== User CRUD ====================
+    private static ServiceItem mapServiceItem(ResultSet rs) throws SQLException {
+        return new ServiceItem(
+                rs.getInt("item_id"),
+                rs.getInt("type_id"),
+                rs.getString("item_name"),
+                rs.getDouble("price"),
+                rs.getInt("duration"),
+                rs.getBoolean("on_sale"));
+    }
+
+    private static Technician mapTechnician(ResultSet rs) throws SQLException {
+        return new Technician(
+                rs.getInt("tech_id"),
+                rs.getInt("user_id"),
+                rs.getString("skills"),
+                rs.getString("work_status"));
+    }
+
+    private static AppointOrder mapOrder(ResultSet rs) throws SQLException {
+        return new AppointOrder(
+                rs.getInt("order_id"),
+                rs.getInt("user_id"),
+                rs.getInt("tech_id"),
+                rs.getInt("item_id"),
+                rs.getString("appoint_date"),
+                rs.getString("time_slot"),
+                rs.getString("order_status"));
+    }
+
+    private static ServiceLog mapLog(ResultSet rs) throws SQLException {
+        return new ServiceLog(
+                rs.getInt("log_id"),
+                rs.getInt("order_id"),
+                rs.getString("finish_time"),
+                rs.getDouble("total_price"));
+    }
+
+    /** 统一异常转译，避免把 SQLException 泄漏到业务层 */
+    private static RuntimeException dbError(String action, SQLException e) {
+        return new RuntimeException("数据库操作失败（" + action + "）：" + e.getMessage(), e);
+    }
+
+    // ==================== User ====================
+
+    /** 新增用户，主键由数据库生成并回填到入参对象 */
     public static void addUser(User user) {
-        if (user.getUserId() == 0) {
-            user.setUserId(generateUserId());
+        String sql = "INSERT INTO users (username, password, real_name, phone, role, status) "
+                + "VALUES (?, ?, ?, ?, ?, ?)";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setString(1, user.getUsername());
+            ps.setString(2, user.getPassword());
+            ps.setString(3, user.getRealName());
+            ps.setString(4, user.getPhone());
+            ps.setString(5, user.getRole());
+            ps.setString(6, user.getStatus());
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) {
+                    user.setUserId(keys.getInt(1));
+                }
+            }
+        } catch (SQLException e) {
+            throw dbError("新增用户", e);
         }
-        userMap.put(user.getUserId(), user);
     }
 
     public static User getUserById(int userId) {
-        return userMap.get(userId);
+        String sql = "SELECT * FROM users WHERE user_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapUser(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw dbError("按主键查询用户", e);
+        }
     }
 
     public static User getUserByUsername(String username) {
-        for (User user : userMap.values()) {
-            if (user.getUsername().equals(username)) {
-                return user;
+        String sql = "SELECT * FROM users WHERE username = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, username);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapUser(rs) : null;
             }
+        } catch (SQLException e) {
+            throw dbError("按用户名查询用户", e);
         }
-        return null;
     }
 
     public static List<User> getAllUsers() {
-        return new ArrayList<>(userMap.values());
+        String sql = "SELECT * FROM users ORDER BY user_id";
+        List<User> list = new ArrayList<>();
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                list.add(mapUser(rs));
+            }
+        } catch (SQLException e) {
+            throw dbError("查询全部用户", e);
+        }
+        return list;
     }
 
     public static List<User> getUsersByRole(String role) {
-        return userMap.values().stream()
-                .filter(u -> u.getRole().equals(role))
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM users WHERE role = ? ORDER BY user_id";
+        List<User> list = new ArrayList<>();
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, role);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapUser(rs));
+                }
+            }
+        } catch (SQLException e) {
+            throw dbError("按角色查询用户", e);
+        }
+        return list;
     }
 
     public static void updateUser(User user) {
-        userMap.put(user.getUserId(), user);
+        String sql = "UPDATE users SET username = ?, password = ?, real_name = ?, phone = ?, "
+                + "role = ?, status = ? WHERE user_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, user.getUsername());
+            ps.setString(2, user.getPassword());
+            ps.setString(3, user.getRealName());
+            ps.setString(4, user.getPhone());
+            ps.setString(5, user.getRole());
+            ps.setString(6, user.getStatus());
+            ps.setInt(7, user.getUserId());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("更新用户", e);
+        }
     }
 
     public static void deleteUser(int userId) {
-        userMap.remove(userId);
+        String sql = "DELETE FROM users WHERE user_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("删除用户", e);
+        }
     }
 
-    // ==================== ServiceType CRUD ====================
+    // ==================== ServiceType ====================
+
     public static void addServiceType(ServiceType type) {
-        if (type.getTypeId() == 0) {
-            type.setTypeId(generateTypeId());
+        String sql = "INSERT INTO service_type (type_name, description) VALUES (?, ?)";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setString(1, type.getTypeName());
+            ps.setString(2, type.getTypeDesc());
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) {
+                    type.setTypeId(keys.getInt(1));
+                }
+            }
+        } catch (SQLException e) {
+            throw dbError("新增洗护分类", e);
         }
-        serviceTypeMap.put(type.getTypeId(), type);
     }
 
     public static ServiceType getServiceTypeById(int typeId) {
-        return serviceTypeMap.get(typeId);
+        String sql = "SELECT * FROM service_type WHERE type_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, typeId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapServiceType(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw dbError("按主键查询洗护分类", e);
+        }
     }
 
     public static List<ServiceType> getAllServiceTypes() {
-        return new ArrayList<>(serviceTypeMap.values());
+        String sql = "SELECT * FROM service_type ORDER BY type_id";
+        List<ServiceType> list = new ArrayList<>();
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                list.add(mapServiceType(rs));
+            }
+        } catch (SQLException e) {
+            throw dbError("查询全部洗护分类", e);
+        }
+        return list;
     }
 
     public static void updateServiceType(ServiceType type) {
-        serviceTypeMap.put(type.getTypeId(), type);
+        String sql = "UPDATE service_type SET type_name = ?, description = ? WHERE type_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, type.getTypeName());
+            ps.setString(2, type.getTypeDesc());
+            ps.setInt(3, type.getTypeId());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("更新洗护分类", e);
+        }
     }
 
     public static void deleteServiceType(int typeId) {
-        serviceTypeMap.remove(typeId);
+        String sql = "DELETE FROM service_type WHERE type_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, typeId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("删除洗护分类", e);
+        }
     }
 
-    // ==================== ServiceItem CRUD ====================
+    // ==================== ServiceItem ====================
+
     public static void addServiceItem(ServiceItem item) {
-        if (item.getItemId() == 0) {
-            item.setItemId(generateItemId());
+        String sql = "INSERT INTO service_item (type_id, item_name, price, duration, on_sale) "
+                + "VALUES (?, ?, ?, ?, ?)";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setInt(1, item.getTypeId());
+            ps.setString(2, item.getItemName());
+            ps.setDouble(3, item.getPrice());
+            ps.setInt(4, item.getServiceTime());
+            ps.setBoolean(5, item.isOnSale());
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) {
+                    item.setItemId(keys.getInt(1));
+                }
+            }
+        } catch (SQLException e) {
+            throw dbError("新增洗护项目", e);
         }
-        serviceItemMap.put(item.getItemId(), item);
     }
 
     public static ServiceItem getServiceItemById(int itemId) {
-        return serviceItemMap.get(itemId);
+        String sql = "SELECT * FROM service_item WHERE item_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, itemId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapServiceItem(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw dbError("按主键查询洗护项目", e);
+        }
     }
 
     public static List<ServiceItem> getAllServiceItems() {
-        return new ArrayList<>(serviceItemMap.values());
+        String sql = "SELECT * FROM service_item ORDER BY item_id";
+        return queryItems(sql, null);
     }
 
     public static List<ServiceItem> getServiceItemsByTypeId(int typeId) {
-        return serviceItemMap.values().stream()
-                .filter(item -> item.getTypeId() == typeId)
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM service_item WHERE type_id = ? ORDER BY item_id";
+        return queryItems(sql, typeId);
     }
 
     public static List<ServiceItem> getOnSaleItems() {
-        return serviceItemMap.values().stream()
-                .filter(ServiceItem::isOnSale)
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM service_item WHERE on_sale = 1 ORDER BY item_id";
+        return queryItems(sql, null);
     }
 
     public static List<ServiceItem> getOnSaleItemsByTypeId(int typeId) {
-        return serviceItemMap.values().stream()
-                .filter(item -> item.getTypeId() == typeId && item.isOnSale())
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM service_item WHERE type_id = ? AND on_sale = 1 ORDER BY item_id";
+        return queryItems(sql, typeId);
+    }
+
+    /** 项目查询的公共实现，typeId 为 null 表示不按分类过滤 */
+    private static List<ServiceItem> queryItems(String sql, Integer typeId) {
+        List<ServiceItem> list = new ArrayList<>();
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (typeId != null) {
+                ps.setInt(1, typeId);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapServiceItem(rs));
+                }
+            }
+        } catch (SQLException e) {
+            throw dbError("查询洗护项目", e);
+        }
+        return list;
     }
 
     public static void updateServiceItem(ServiceItem item) {
-        serviceItemMap.put(item.getItemId(), item);
+        String sql = "UPDATE service_item SET type_id = ?, item_name = ?, price = ?, "
+                + "duration = ?, on_sale = ? WHERE item_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, item.getTypeId());
+            ps.setString(2, item.getItemName());
+            ps.setDouble(3, item.getPrice());
+            ps.setInt(4, item.getServiceTime());
+            ps.setBoolean(5, item.isOnSale());
+            ps.setInt(6, item.getItemId());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("更新洗护项目", e);
+        }
     }
 
     public static void deleteServiceItem(int itemId) {
-        serviceItemMap.remove(itemId);
+        String sql = "DELETE FROM service_item WHERE item_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, itemId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("删除洗护项目", e);
+        }
     }
 
-    // ==================== Technician CRUD ====================
+    // ==================== Technician ====================
+
     public static void addTechnician(Technician technician) {
-        if (technician.getTechId() == 0) {
-            technician.setTechId(generateTechId());
+        String sql = "INSERT INTO technician (user_id, skills, work_status) VALUES (?, ?, ?)";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setInt(1, technician.getUserId());
+            ps.setString(2, technician.getGoodAt());
+            ps.setString(3, technician.getWorkStatus());
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) {
+                    technician.setTechId(keys.getInt(1));
+                }
+            }
+        } catch (SQLException e) {
+            throw dbError("新增技师", e);
         }
-        technicianMap.put(technician.getTechId(), technician);
     }
 
     public static Technician getTechnicianById(int techId) {
-        return technicianMap.get(techId);
+        String sql = "SELECT * FROM technician WHERE tech_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, techId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapTechnician(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw dbError("按主键查询技师", e);
+        }
     }
 
     public static Technician getTechnicianByUserId(int userId) {
-        for (Technician tech : technicianMap.values()) {
-            if (tech.getUserId() == userId) {
-                return tech;
+        String sql = "SELECT * FROM technician WHERE user_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapTechnician(rs) : null;
             }
+        } catch (SQLException e) {
+            throw dbError("按用户查询技师", e);
         }
-        return null;
     }
 
     public static List<Technician> getAllTechnicians() {
-        return new ArrayList<>(technicianMap.values());
+        String sql = "SELECT * FROM technician ORDER BY tech_id";
+        return queryTechnicians(sql, null);
     }
 
     public static List<Technician> getOnDutyTechnicians() {
-        return technicianMap.values().stream()
-                .filter(t -> "ON_DUTY".equals(t.getWorkStatus()))
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM technician WHERE work_status = 'ON_DUTY' ORDER BY tech_id";
+        return queryTechnicians(sql, null);
+    }
+
+    private static List<Technician> queryTechnicians(String sql, String status) {
+        List<Technician> list = new ArrayList<>();
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (status != null) {
+                ps.setString(1, status);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapTechnician(rs));
+                }
+            }
+        } catch (SQLException e) {
+            throw dbError("查询技师", e);
+        }
+        return list;
     }
 
     public static void updateTechnician(Technician technician) {
-        technicianMap.put(technician.getTechId(), technician);
+        String sql = "UPDATE technician SET user_id = ?, skills = ?, work_status = ? "
+                + "WHERE tech_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, technician.getUserId());
+            ps.setString(2, technician.getGoodAt());
+            ps.setString(3, technician.getWorkStatus());
+            ps.setInt(4, technician.getTechId());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("更新技师", e);
+        }
     }
 
     public static void deleteTechnician(int techId) {
-        technicianMap.remove(techId);
+        String sql = "DELETE FROM technician WHERE tech_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, techId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("删除技师", e);
+        }
     }
 
-    // ==================== AppointOrder CRUD ====================
+    // ==================== AppointOrder ====================
+
     public static void addAppointOrder(AppointOrder order) {
-        if (order.getOrderId() == 0) {
-            order.setOrderId(generateOrderId());
+        String sql = "INSERT INTO appoint_order (user_id, tech_id, item_id, appoint_date, "
+                + "time_slot, order_status) VALUES (?, ?, ?, ?, ?, ?)";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setInt(1, order.getUserId());
+            ps.setInt(2, order.getTechId());
+            ps.setInt(3, order.getItemId());
+            ps.setString(4, order.getAppointDate());
+            ps.setString(5, order.getTimeSlot());
+            ps.setString(6, order.getOrderStatus());
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) {
+                    order.setOrderId(keys.getInt(1));
+                }
+            }
+        } catch (SQLException e) {
+            throw dbError("新增预约订单", e);
         }
-        appointOrderMap.put(order.getOrderId(), order);
     }
 
     public static AppointOrder getAppointOrderById(int orderId) {
-        return appointOrderMap.get(orderId);
+        String sql = "SELECT * FROM appoint_order WHERE order_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapOrder(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw dbError("按主键查询订单", e);
+        }
     }
 
     public static List<AppointOrder> getAllAppointOrders() {
-        return new ArrayList<>(appointOrderMap.values());
+        return queryOrders("SELECT * FROM appoint_order ORDER BY order_id DESC");
     }
 
     public static List<AppointOrder> getOrdersByUserId(int userId) {
-        return appointOrderMap.values().stream()
-                .filter(o -> o.getUserId() == userId)
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM appoint_order WHERE user_id = ? ORDER BY order_id DESC";
+        return queryOrders(sql, userId, null);
     }
 
     public static List<AppointOrder> getOrdersByTechId(int techId) {
-        return appointOrderMap.values().stream()
-                .filter(o -> o.getTechId() == techId)
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM appoint_order WHERE tech_id = ? ORDER BY order_id DESC";
+        return queryOrders(sql, techId, null);
     }
 
     public static List<AppointOrder> getOrdersByStatus(String status) {
-        return appointOrderMap.values().stream()
-                .filter(o -> o.getOrderStatus().equals(status))
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM appoint_order WHERE order_status = ? ORDER BY order_id DESC";
+        return queryOrders(sql, null, status);
     }
 
     public static List<AppointOrder> getOrdersByUserIdAndStatus(int userId, String status) {
-        return appointOrderMap.values().stream()
-                .filter(o -> o.getUserId() == userId && o.getOrderStatus().equals(status))
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM appoint_order WHERE user_id = ? AND order_status = ? "
+                + "ORDER BY order_id DESC";
+        return queryOrders(sql, userId, status);
     }
 
     public static List<AppointOrder> getOrdersByTechIdAndStatus(int techId, String status) {
-        return appointOrderMap.values().stream()
-                .filter(o -> o.getTechId() == techId && o.getOrderStatus().equals(status))
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM appoint_order WHERE tech_id = ? AND order_status = ? "
+                + "ORDER BY order_id DESC";
+        return queryOrders(sql, techId, status);
+    }
+
+    /** 订单查询的公共实现，两个条件均为 null 时等价于全表查询 */
+    private static List<AppointOrder> queryOrders(String sql) {
+        return queryOrders(sql, null, null);
+    }
+
+    private static List<AppointOrder> queryOrders(String sql, Integer idValue, String status) {
+        List<AppointOrder> list = new ArrayList<>();
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            int idx = 1;
+            if (idValue != null) {
+                ps.setInt(idx++, idValue);
+            }
+            if (status != null) {
+                ps.setString(idx++, status);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapOrder(rs));
+                }
+            }
+        } catch (SQLException e) {
+            throw dbError("查询预约订单", e);
+        }
+        return list;
     }
 
     /**
-     * 检查同一技师同一日期时段是否已有预约(排除已取消的订单)
+     * 检查同一技师同一日期时段是否已有预约（排除已取消订单）
+     * 命中 idx_tech_date_slot 复合索引，避免全表扫描
      */
     public static boolean hasTimeConflict(int techId, String appointDate, String timeSlot) {
-        return appointOrderMap.values().stream()
-                .filter(o -> o.getTechId() == techId)
-                .filter(o -> o.getAppointDate().equals(appointDate))
-                .filter(o -> o.getTimeSlot().equals(timeSlot))
-                .filter(o -> !"CANCELLED".equals(o.getOrderStatus()))
-                .findAny().isPresent();
+        String sql = "SELECT 1 FROM appoint_order "
+                + "WHERE tech_id = ? AND appoint_date = ? AND time_slot = ? "
+                + "AND order_status <> 'CANCELLED' LIMIT 1";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, techId);
+            ps.setString(2, appointDate);
+            ps.setString(3, timeSlot);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        } catch (SQLException e) {
+            throw dbError("检查时段冲突", e);
+        }
     }
 
     public static void updateAppointOrder(AppointOrder order) {
-        appointOrderMap.put(order.getOrderId(), order);
+        String sql = "UPDATE appoint_order SET user_id = ?, tech_id = ?, item_id = ?, "
+                + "appoint_date = ?, time_slot = ?, order_status = ? WHERE order_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, order.getUserId());
+            ps.setInt(2, order.getTechId());
+            ps.setInt(3, order.getItemId());
+            ps.setString(4, order.getAppointDate());
+            ps.setString(5, order.getTimeSlot());
+            ps.setString(6, order.getOrderStatus());
+            ps.setInt(7, order.getOrderId());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("更新订单", e);
+        }
     }
 
     public static void deleteAppointOrder(int orderId) {
-        appointOrderMap.remove(orderId);
+        String sql = "DELETE FROM appoint_order WHERE order_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, orderId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw dbError("删除订单", e);
+        }
     }
 
-    // ==================== ServiceLog CRUD ====================
+    // ==================== ServiceLog ====================
+
     public static void addServiceLog(ServiceLog log) {
-        if (log.getLogId() == 0) {
-            log.setLogId(generateLogId());
+        String sql = "INSERT INTO service_log (order_id, finish_time, total_price) VALUES (?, ?, ?)";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setInt(1, log.getOrderId());
+            ps.setString(2, log.getFinishTime());
+            ps.setDouble(3, log.getTotalPrice());
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) {
+                    log.setLogId(keys.getInt(1));
+                }
+            }
+        } catch (SQLException e) {
+            throw dbError("新增服务流水", e);
         }
-        serviceLogMap.put(log.getLogId(), log);
     }
 
     public static ServiceLog getServiceLogById(int logId) {
-        return serviceLogMap.get(logId);
+        String sql = "SELECT * FROM service_log WHERE log_id = ?";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, logId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapLog(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw dbError("按主键查询服务流水", e);
+        }
     }
 
     public static List<ServiceLog> getAllServiceLogs() {
-        return new ArrayList<>(serviceLogMap.values());
+        String sql = "SELECT * FROM service_log ORDER BY log_id DESC";
+        return queryLogs(sql, null);
     }
 
     public static List<ServiceLog> getLogsByOrderId(int orderId) {
-        return serviceLogMap.values().stream()
-                .filter(l -> l.getOrderId() == orderId)
-                .collect(Collectors.toList());
+        String sql = "SELECT * FROM service_log WHERE order_id = ? ORDER BY log_id DESC";
+        return queryLogs(sql, orderId);
     }
 
-    // ==================== 聚合统计方法 ====================
-
-    /** 统计总预约订单数 */
-    public static int countTotalOrders() {
-        return appointOrderMap.size();
-    }
-
-    /** 统计已完成订单数 */
-    public static int countCompletedOrders() {
-        return (int) appointOrderMap.values().stream()
-                .filter(o -> "COMPLETED".equals(o.getOrderStatus()))
-                .count();
-    }
-
-    /** 统计已取消订单数 */
-    public static int countCancelledOrders() {
-        return (int) appointOrderMap.values().stream()
-                .filter(o -> "CANCELLED".equals(o.getOrderStatus()))
-                .count();
-    }
-
-    /** 统计服务中订单数 */
-    public static int countInServiceOrders() {
-        return (int) appointOrderMap.values().stream()
-                .filter(o -> "IN_SERVICE".equals(o.getOrderStatus()))
-                .count();
-    }
-
-    /** 统计待接单订单数 */
-    public static int countPendingOrders() {
-        return (int) appointOrderMap.values().stream()
-                .filter(o -> "PENDING".equals(o.getOrderStatus()))
-                .count();
-    }
-
-    /** 各洗护项目预约热度统计(按项目ID分组计数) */
-    public static Map<Integer, Integer> getItemPopularity() {
-        Map<Integer, Integer> map = new LinkedHashMap<>();
-        for (AppointOrder order : appointOrderMap.values()) {
-            map.merge(order.getItemId(), 1, Integer::sum);
-        }
-        return map;
-    }
-
-    /** 技师个人月度服务单量统计(按技师ID分组计数已完成订单) */
-    public static Map<Integer, Integer> getTechMonthlyStats() {
-        Map<Integer, Integer> map = new LinkedHashMap<>();
-        for (AppointOrder order : appointOrderMap.values()) {
-            if ("COMPLETED".equals(order.getOrderStatus())) {
-                map.merge(order.getTechId(), 1, Integer::sum);
+    private static List<ServiceLog> queryLogs(String sql, Integer orderId) {
+        List<ServiceLog> list = new ArrayList<>();
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (orderId != null) {
+                ps.setInt(1, orderId);
             }
-        }
-        return map;
-    }
-
-    /** 计算总营收(所有已完成订单的消费金额之和) */
-    public static double getTotalRevenue() {
-        double total = 0;
-        for (ServiceLog log : serviceLogMap.values()) {
-            total += log.getTotalPrice();
-        }
-        return total;
-    }
-
-    /** 按洗护分类统计营收 */
-    public static Map<String, Double> getRevenueByType() {
-        Map<String, Double> map = new LinkedHashMap<>();
-        for (ServiceLog log : serviceLogMap.values()) {
-            AppointOrder order = appointOrderMap.get(log.getOrderId());
-            if (order != null) {
-                ServiceItem item = serviceItemMap.get(order.getItemId());
-                if (item != null) {
-                    ServiceType type = serviceTypeMap.get(item.getTypeId());
-                    String typeName = type != null ? type.getTypeName() : "未知分类";
-                    map.merge(typeName, log.getTotalPrice(), Double::sum);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapLog(rs));
                 }
             }
+        } catch (SQLException e) {
+            throw dbError("查询服务流水", e);
+        }
+        return list;
+    }
+
+    // ==================== 聚合统计（交由数据库计算） ====================
+
+    private static int countOrders(String sql) {
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getInt(1) : 0;
+        } catch (SQLException e) {
+            throw dbError("订单计数", e);
+        }
+    }
+
+    public static int countTotalOrders() {
+        return countOrders("SELECT COUNT(*) FROM appoint_order");
+    }
+
+    public static int countCompletedOrders() {
+        return countOrders("SELECT COUNT(*) FROM appoint_order WHERE order_status = 'COMPLETED'");
+    }
+
+    public static int countCancelledOrders() {
+        return countOrders("SELECT COUNT(*) FROM appoint_order WHERE order_status = 'CANCELLED'");
+    }
+
+    public static int countInServiceOrders() {
+        return countOrders("SELECT COUNT(*) FROM appoint_order WHERE order_status = 'IN_SERVICE'");
+    }
+
+    public static int countPendingOrders() {
+        return countOrders("SELECT COUNT(*) FROM appoint_order WHERE order_status = 'PENDING'");
+    }
+
+    /** 各洗护项目预约热度（GROUP BY 项目） */
+    public static Map<Integer, Integer> getItemPopularity() {
+        String sql = "SELECT item_id, COUNT(*) AS cnt FROM appoint_order "
+                + "WHERE order_status <> 'CANCELLED' GROUP BY item_id ORDER BY cnt DESC";
+        Map<Integer, Integer> map = new LinkedHashMap<>();
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                map.put(rs.getInt("item_id"), rs.getInt("cnt"));
+            }
+        } catch (SQLException e) {
+            throw dbError("统计项目热度", e);
         }
         return map;
     }
 
-    // ==================== 初始化测试数据 ====================
-    public static void initTestData() {
-        System.out.println("  正在初始化纯内存测试数据...");
+    /** 技师服务单量（仅统计已完成订单） */
+    public static Map<Integer, Integer> getTechMonthlyStats() {
+        String sql = "SELECT tech_id, COUNT(*) AS cnt FROM appoint_order "
+                + "WHERE order_status = 'COMPLETED' "
+                + "  AND DATE_FORMAT(create_time, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m') "
+                + "GROUP BY tech_id ORDER BY cnt DESC";
+        Map<Integer, Integer> map = new LinkedHashMap<>();
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                map.put(rs.getInt("tech_id"), rs.getInt("cnt"));
+            }
+        } catch (SQLException e) {
+            throw dbError("统计技师单量", e);
+        }
+        return map;
+    }
 
-        // ========== 用户 ==========
+    /** 总营收（服务流水金额合计） */
+    public static double getTotalRevenue() {
+        String sql = "SELECT COALESCE(SUM(total_price), 0) FROM service_log";
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getDouble(1) : 0;
+        } catch (SQLException e) {
+            throw dbError("统计总营收", e);
+        }
+    }
+
+    /** 按洗护分类统计营收，四表关联后分组求和 */
+    public static Map<String, Double> getRevenueByType() {
+        String sql = "SELECT t.type_name AS type_name, COALESCE(SUM(l.total_price), 0) AS revenue "
+                + "FROM service_log l "
+                + "JOIN appoint_order o ON o.order_id = l.order_id "
+                + "JOIN service_item i  ON i.item_id = o.item_id "
+                + "JOIN service_type t  ON t.type_id = i.type_id "
+                + "GROUP BY t.type_name ORDER BY revenue DESC";
+        Map<String, Double> map = new LinkedHashMap<>();
+        try (Connection conn = JdbcUtils.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                map.put(rs.getString("type_name"), rs.getDouble("revenue"));
+            }
+        } catch (SQLException e) {
+            throw dbError("按分类统计营收", e);
+        }
+        return map;
+    }
+
+    // ==================== 初始化 ====================
+
+    /**
+     * 初始化数据库：建库建表（幂等），并在数据为空时写入演示数据。
+     * 已有数据不会被覆盖，可放心重复启动。
+     */
+    public static void initDatabase() {
+        try {
+            JdbcUtils.initSchema();
+            System.out.println("  数据库已就绪：" + JdbcUtils.getUrl());
+        } catch (SQLException e) {
+            throw new RuntimeException("数据库初始化失败，请检查 config/db.properties 中的"
+                    + "地址、用户名与密码：" + e.getMessage(), e);
+        }
+        if (countTotalOrders() == 0 && getAllUsers().isEmpty()) {
+            seedData();
+        }
+    }
+
+    private static void seedData() {
+        System.out.println("  检测到空库，正在写入演示数据...");
+
         User admin = new User(0, "admin", "admin123", "管理员", "13800000000", "ADMIN", "ACTIVE");
         addUser(admin);
         User owner1 = new User(0, "user1", "123456", "张三", "13800000001", "OWNER", "ACTIVE");
@@ -363,39 +803,37 @@ public class DataStore {
         User techUser2 = new User(0, "tech2", "123456", "李师傅", "13800000004", "TECHNICIAN", "ACTIVE");
         addUser(techUser1);
         addUser(techUser2);
-        System.out.println("  已初始化 " + userMap.size() + " 个用户");
+        System.out.println("  已写入 " + getAllUsers().size() + " 个用户");
 
-        // ========== 洗护分类 ==========
-        addServiceType(new ServiceType(0, "基础洗护", "日常清洁护理"));
-        addServiceType(new ServiceType(0, "美容造型", "专业造型设计"));
-        addServiceType(new ServiceType(0, "特殊护理", "药浴、SPA等特殊服务"));
-        System.out.println("  已初始化 " + serviceTypeMap.size() + " 个洗护分类");
+        ServiceType t1 = new ServiceType(0, "基础洗护", "日常清洁护理");
+        ServiceType t2 = new ServiceType(0, "美容造型", "专业造型设计");
+        ServiceType t3 = new ServiceType(0, "特殊护理", "药浴、SPA等特殊服务");
+        addServiceType(t1);
+        addServiceType(t2);
+        addServiceType(t3);
+        System.out.println("  已写入 " + getAllServiceTypes().size() + " 个洗护分类");
 
-        // ========== 洗护项目 ==========
-        List<ServiceType> types = getAllServiceTypes();
-        int t1 = types.get(0).getTypeId();
-        int t2 = types.get(1).getTypeId();
-        int t3 = types.get(2).getTypeId();
-        addServiceItem(new ServiceItem(0, t1, "普通洗澡", 50.0, 60, true));
-        addServiceItem(new ServiceItem(0, t1, "精洗护理", 80.0, 90, true));
-        addServiceItem(new ServiceItem(0, t1, "牙齿清洁", 70.0, 45, true));
-        addServiceItem(new ServiceItem(0, t1, "耳朵清洁", 40.0, 30, true));
-        addServiceItem(new ServiceItem(0, t1, "指甲修剪", 30.0, 20, true));
-        addServiceItem(new ServiceItem(0, t2, "标准造型", 120.0, 120, true));
-        addServiceItem(new ServiceItem(0, t2, "创意造型", 200.0, 150, true));
-        addServiceItem(new ServiceItem(0, t2, "毛发护理", 160.0, 100, true));
-        addServiceItem(new ServiceItem(0, t2, "精油按摩", 180.0, 90, true));
-        addServiceItem(new ServiceItem(0, t3, "药浴护理", 150.0, 90, true));
-        addServiceItem(new ServiceItem(0, t3, "SPA套餐", 280.0, 120, false));
-        addServiceItem(new ServiceItem(0, t3, "皮肤调理", 180.0, 80, true));
-        addServiceItem(new ServiceItem(0, t3, "负离子吹护", 120.0, 60, true));
-        System.out.println("  已初始化 " + serviceItemMap.size() + " 个洗护项目");
+        addServiceItem(new ServiceItem(0, t1.getTypeId(), "普通洗澡", 50.0, 60, true));
+        addServiceItem(new ServiceItem(0, t1.getTypeId(), "精洗护理", 80.0, 90, true));
+        addServiceItem(new ServiceItem(0, t1.getTypeId(), "牙齿清洁", 70.0, 45, true));
+        addServiceItem(new ServiceItem(0, t1.getTypeId(), "耳朵清洁", 40.0, 30, true));
+        addServiceItem(new ServiceItem(0, t1.getTypeId(), "指甲修剪", 30.0, 20, true));
+        addServiceItem(new ServiceItem(0, t2.getTypeId(), "标准造型", 120.0, 120, true));
+        addServiceItem(new ServiceItem(0, t2.getTypeId(), "创意造型", 200.0, 150, true));
+        addServiceItem(new ServiceItem(0, t2.getTypeId(), "毛发护理", 160.0, 100, true));
+        addServiceItem(new ServiceItem(0, t2.getTypeId(), "精油按摩", 180.0, 90, true));
+        addServiceItem(new ServiceItem(0, t3.getTypeId(), "药浴护理", 150.0, 90, true));
+        addServiceItem(new ServiceItem(0, t3.getTypeId(), "SPA套餐", 280.0, 120, false));
+        addServiceItem(new ServiceItem(0, t3.getTypeId(), "皮肤调理", 180.0, 80, true));
+        addServiceItem(new ServiceItem(0, t3.getTypeId(), "负离子吹护", 120.0, 60, true));
+        System.out.println("  已写入 " + getAllServiceItems().size() + " 个洗护项目");
 
-        // ========== 技师 ==========
-        addTechnician(new Technician(0, techUser1.getUserId(), "普通洗澡,精洗护理,标准造型", "ON_DUTY"));
-        addTechnician(new Technician(0, techUser2.getUserId(), "普通洗澡,药浴护理,创意造型", "ON_DUTY"));
-        System.out.println("  已初始化 " + technicianMap.size() + " 个技师");
+        addTechnician(new Technician(0, techUser1.getUserId(),
+                "普通洗澡,精洗护理,标准造型", "ON_DUTY"));
+        addTechnician(new Technician(0, techUser2.getUserId(),
+                "普通洗澡,药浴护理,创意造型", "ON_DUTY"));
+        System.out.println("  已写入 " + getAllTechnicians().size() + " 名技师");
 
-        System.out.println("  纯内存数据初始化完成！");
+        System.out.println("  演示数据写入完成");
     }
 }
