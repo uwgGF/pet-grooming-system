@@ -592,9 +592,12 @@ tbody tr:last-child td { border-bottom: none; }
         <div class="auth-tab active" onclick="showTab('login')">登录</div>
         <div class="auth-tab" onclick="showTab('register')">注册</div>
       </div>
-      <div id="loginForm">
-        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="loginUser" placeholder="请输入账号"></div></div>
-        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="loginPass" type="password" placeholder="请输入密码"></div></div>
+      <div id="loginForm" autocomplete="off">
+        <!-- autocomplete=off：请求浏览器别把输入过的账号记进自动填充列表。
+             注意这只是「请求」，Chrome/Edge 对账号密码字段有自己的判断，未必听；
+             要彻底不弹下拉，得在浏览器里清掉该站点的自动填充与已保存密码。 -->
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="loginUser" autocomplete="off" spellcheck="false" placeholder="请输入账号"></div></div>
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="loginPass" type="password" autocomplete="current-password" placeholder="请输入密码"></div></div>
         <div class="form-group captcha-group">
           <div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="loginCaptcha" maxlength="4" autocomplete="off" placeholder="图形验证码"></div>
           <img class="captcha-img" id="loginCaptchaImg" alt="验证码" title="看不清？点击换一张" onclick="refreshCaptcha('login')">
@@ -616,13 +619,13 @@ tbody tr:last-child td { border-bottom: none; }
           </div>
           <div class="role-hint hidden" id="regRoleHint">技师账号提交后需等待门店管理员审核，审核通过前无法登录，也无法出现在可预约技师列表中。</div>
         </div>
-        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regUser" placeholder="请输入账号"></div></div>
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regUser" autocomplete="off" spellcheck="false" placeholder="请输入账号"></div></div>
         <div class="form-group">
           <div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regPass" type="password" autocomplete="new-password" placeholder="设置登录密码" oninput="renderPwdRules('regPwdRules', this.value)"></div>
           <div class="pwd-rules" id="regPwdRules"></div>
         </div>
-        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regName" placeholder="请输入真实姓名"></div></div>
-        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regPhone" placeholder="请输入联系电话"></div></div>
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regName" autocomplete="off" placeholder="请输入真实姓名"></div></div>
+        <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regPhone" autocomplete="off" inputmode="tel" placeholder="请输入联系电话"></div></div>
         <div class="form-group captcha-group">
           <div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regCaptcha" maxlength="4" autocomplete="off" placeholder="图形验证码"></div>
           <img class="captcha-img" id="regCaptchaImg" alt="验证码" title="看不清？点击换一张" onclick="refreshCaptcha('register')">
