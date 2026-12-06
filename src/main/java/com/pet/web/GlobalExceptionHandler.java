@@ -1,10 +1,14 @@
 package com.pet.web;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -14,9 +18,15 @@ import java.util.Map;
  *
  * 原手写版每个处理器都要自己 try/catch 再拼错误 JSON；这里集中一处，
  * 返回体固定为 {success:false, error:说明}，前端只认这一种形状。
+ *
+ * 注意分层：能明确归因的异常要各归各位，不能让兜底分支把所有情况都说成
+ * 「服务器内部错误」——路径写错是 404，请求体坏了是 400，只有真正没预料到
+ * 的异常才是 500。否则排查时会被误导。
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<Map<String, Object>> handleApi(ApiException e) {
@@ -31,14 +41,29 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(fail(message));
     }
 
+    /** 请求体不是合法 JSON，或缺必需字段导致反序列化失败 */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, Object>> handleUnreadable(HttpMessageNotReadableException e) {
+        log.warn("请求体解析失败: {}", e.getMessage());
+        return ResponseEntity.badRequest().body(fail("请求体格式错误，需为合法 JSON"));
+    }
+
+    /** 路径不存在：既没有对应 Controller，也不是静态资源 */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleNotFound(NoResourceFoundException e) {
+        log.warn("接口不存在: /{}", e.getResourcePath());
+        return ResponseEntity.status(404).body(fail("接口不存在：" + e.getResourcePath()));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, Object>> handleIllegalArgument(IllegalArgumentException e) {
         return ResponseEntity.badRequest().body(fail("参数格式错误：" + e.getMessage()));
     }
 
+    /** 真正的未知异常才落到这里，日志留完整堆栈 */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleOther(Exception e) {
-        e.printStackTrace();
+        log.error("未预期异常", e);
         return ResponseEntity.internalServerError().body(fail("服务器内部错误，请稍后重试"));
     }
 
