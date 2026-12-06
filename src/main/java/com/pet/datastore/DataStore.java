@@ -242,7 +242,9 @@ public class DataStore {
     }
 
     public List<Technician> getOnDutyTechnicians() {
-        return jdbc.query("SELECT * FROM technician WHERE work_status = 'ON_DUTY' ORDER BY tech_id",
+        // 只列账号正常的在岗技师：账号被禁用 / 审核未通过的人不该再接到新单
+        return jdbc.query("SELECT t.* FROM technician t JOIN users u ON t.user_id = u.user_id "
+                + "WHERE t.work_status = 'ON_DUTY' AND u.status = 'ACTIVE' ORDER BY t.tech_id",
                 TECH_MAPPER);
     }
 

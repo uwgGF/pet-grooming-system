@@ -86,6 +86,12 @@ public class AppointOrderService {
         if ("OFF_DUTY".equals(tech.getWorkStatus())) {
             throw new BookingException("该技师当前离岗，无法预约");
         }
+        // 列表已经过滤掉非正常账号，这里再挡一次：技师的账号被禁用后，
+        // 手里还留着旧页面的人仍可能提交下单请求
+        User techUser = dataStore.getUserById(tech.getUserId());
+        if (techUser == null || !"ACTIVE".equals(techUser.getStatus())) {
+            throw new BookingException("该技师暂不可预约，请选择其他技师");
+        }
         ServiceItem item = dataStore.getServiceItemById(itemId);
         if (item == null) {
             throw new BookingException("洗护项目不存在");

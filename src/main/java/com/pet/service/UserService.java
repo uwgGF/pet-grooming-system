@@ -29,16 +29,64 @@ public class UserService {
     private static final int USERNAME_MAX = 50;
     private static final int NAME_MAX = 50;
 
+    /**
+     * 账号状态机：
+     * PENDING（待审核，技师自助注册的初始态）→ ACTIVE（正常）
+     *                                        └→ REJECTED（审核未通过）
+     * ACTIVE ↔ DISABLED（管理员禁用 / 启用）
+     */
+    public static final String STATUS_PENDING = "PENDING";
+    public static final String STATUS_ACTIVE = "ACTIVE";
+    public static final String STATUS_DISABLED = "DISABLED";
+    public static final String STATUS_REJECTED = "REJECTED";
+
+    public static String getStatusName(String status) {
+        if (status == null) {
+            return "未知";
+        }
+        switch (status) {
+            case STATUS_PENDING: return "待审核";
+            case STATUS_ACTIVE: return "正常";
+            case STATUS_DISABLED: return "已禁用";
+            case STATUS_REJECTED: return "审核未通过";
+            default: return "未知";
+        }
+    }
+
+    /** 登录被拒时给用户看的精确原因，别让人对着「登录失败」猜 */
+    public static String getStatusLoginHint(String status) {
+        if (STATUS_PENDING.equals(status)) {
+            return "账号正在等待管理员审核，审核通过后即可登录";
+        }
+        if (STATUS_REJECTED.equals(status)) {
+            return "注册申请未通过审核，请联系门店管理员";
+        }
+        if (STATUS_DISABLED.equals(status)) {
+            return "账号已被禁用，请联系管理员";
+        }
+        return "账号状态异常，请联系管理员";
+    }
+
     public UserService(DataStore dataStore, PasswordHasher passwordHasher) {
         this.dataStore = dataStore;
         this.passwordHasher = passwordHasher;
     }
 
     /**
-     * 用户注册
+     * 用户注册（直接创建为可用账号，后台建号与种子数据走这里）
      * @return 注册成功返回用户对象，失败返回null
      */
     public User register(String username, String password, String realName, String phone, String role) {
+        return register(username, password, realName, phone, role, STATUS_ACTIVE);
+    }
+
+    /**
+     * 注册并指定初始状态。
+     * 技师自助注册落到 PENDING（待审核），管理员审核通过后才变 ACTIVE，
+     * 在审核通过之前既登不进来，也不会出现在可预约技师列表里。
+     */
+    public User register(String username, String password, String realName, String phone,
+                         String role, String initialStatus) {
         if (username == null || username.trim().isEmpty()) {
             System.out.println(error("  账号不能为空"));
             return null;
@@ -68,7 +116,8 @@ public class UserService {
         }
         User user = new User(0, username.trim(), passwordHasher.encode(password),
                 realName != null ? realName.trim() : "",
-                phone != null ? phone.trim() : "", role, "ACTIVE");
+                phone != null ? phone.trim() : "", role,
+                initialStatus != null ? initialStatus : STATUS_ACTIVE);
         try {
             dataStore.addUser(user);
         } catch (DuplicateKeyException e) {
@@ -80,7 +129,11 @@ public class UserService {
             System.out.println(error("  注册信息不符合字段长度限制"));
             return null;
         }
-        System.out.println(success("  注册成功！您的用户ID: " + user.getUserId()));
+        if (STATUS_PENDING.equals(user.getStatus())) {
+            System.out.println(success("  注册申请已提交，等待管理员审核（用户ID: " + user.getUserId() + "）"));
+        } else {
+            System.out.println(success("  注册成功！您的用户ID: " + user.getUserId()));
+        }
         return user;
     }
 
@@ -89,6 +142,26 @@ public class UserService {
      * @return 登录成功返回用户对象，失败返回null
      */
     public User login(String username, String password) {
+        User user = verifyCredentials(username, password);
+        if (user == null) {
+            return null;
+        }
+        // 非正常状态一律不能登录：待审核、已拒绝、已禁用
+        if (!STATUS_ACTIVE.equals(user.getStatus())) {
+            System.out.println(error("  " + getStatusLoginHint(user.getStatus())));
+            return null;
+        }
+        return user;
+    }
+
+    /**
+     * 只校验账号密码，不看账号状态。
+     *
+     * 拆出来的原因：Web 层需要区分「密码错」（401）和「账号待审核 / 已禁用」（403），
+     * 如果这里直接返回 null，控制器就只能笼统地报「登录失败」，用户不知道自己卡在哪一步。
+     * 是否放行由调用方按 status 决定。
+     */
+    public User verifyCredentials(String username, String password) {
         if (username == null || username.trim().isEmpty()) {
             System.out.println(error("  请输入账号"));
             return null;
@@ -111,10 +184,6 @@ public class UserService {
             user.setPassword(passwordHasher.encode(password));
             dataStore.updateUser(user);
             System.out.println(warn("  该账号密码已升级为 BCrypt 哈希存储"));
-        }
-        if ("DISABLED".equals(user.getStatus())) {
-            System.out.println(error("  该账号已被禁用，请联系管理员"));
-            return null;
         }
         return user;
     }

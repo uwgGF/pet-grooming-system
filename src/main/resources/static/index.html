@@ -183,6 +183,37 @@ body {
 .pwd-rule.bad .pwd-dot { border-color: var(--danger); }
 .has-icon .form-input { padding-left: 12px; }
 
+/* ===== 注册身份选择 ===== */
+.role-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.role-option {
+  position: relative;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  background: #fff;
+  transition: border-color .18s, background .18s, box-shadow .18s;
+}
+.role-option:hover { border-color: #c0c4cc; }
+.role-option.selected {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  box-shadow: 0 0 0 1px var(--primary) inset;
+}
+.role-option-title { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.role-option-desc { margin-top: 2px; font-size: 11px; line-height: 1.45; color: var(--text-secondary); }
+/* 技师被选中时的审核说明，只在选技师时出现，避免常驻占空间 */
+.role-hint {
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: var(--radius);
+  background: #fdf6ec;
+  border: 1px solid #faecd8;
+  color: #b88230;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 /* 图形验证码：输入框与图片同高并排，图片点一下换一张 */
 .captcha-group { display: flex; gap: 10px; align-items: stretch; }
 .captcha-group .input-wrap { flex: 1 1 auto; min-width: 0; }
@@ -264,6 +295,9 @@ select.form-input { cursor: pointer; height: 36px; }
 
 /* ===== 表格 ===== */
 .table-wrapper { overflow-x: auto; }
+/* 操作列按钮多，允许换行，否则整张表被撑到需要横向滚动 */
+.col-actions { min-width: 210px; }
+.col-actions .btn { margin: 2px 4px 2px 0; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 thead th {
   background: #f5f7fa;
@@ -298,6 +332,8 @@ tbody tr:last-child td { border-bottom: none; }
   border: 1px solid;
   font-size: 12px;
   font-weight: 400;
+  /* 状态文字不允许被挤成竖排（「待/审/核」一行一个字） */
+  white-space: nowrap;
 }
 .badge-pending { background: #fdf6ec; border-color: #faecd8; color: var(--warning); }
 .badge-confirmed { background: #eef2ff; border-color: #dfe7ff; color: #4f46e5; }
@@ -564,6 +600,20 @@ tbody tr:last-child td { border-bottom: none; }
         <button class="btn btn-primary btn-block btn-lg" onclick="doLogin()">登录</button>
       </div>
       <div id="registerForm" class="hidden">
+        <div class="form-group">
+          <label style="display:block;margin-bottom:6px;font-size:13px;color:var(--text-secondary)">注册身份</label>
+          <div class="role-picker" id="regRolePicker">
+            <div class="role-option selected" data-role="OWNER" onclick="pickRegRole('OWNER')">
+              <div class="role-option-title">我是宠主</div>
+              <div class="role-option-desc">注册后即可预约洗护</div>
+            </div>
+            <div class="role-option" data-role="TECHNICIAN" onclick="pickRegRole('TECHNICIAN')">
+              <div class="role-option-title">我是技师</div>
+              <div class="role-option-desc">需门店审核通过</div>
+            </div>
+          </div>
+          <div class="role-hint hidden" id="regRoleHint">技师账号提交后需等待门店管理员审核，审核通过前无法登录，也无法出现在可预约技师列表中。</div>
+        </div>
         <div class="form-group"><div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regUser" placeholder="请输入账号"></div></div>
         <div class="form-group">
           <div class="input-wrap has-icon"><span class="input-icon"></span><input class="form-input" id="regPass" type="password" autocomplete="new-password" placeholder="设置登录密码" oninput="renderPwdRules('regPwdRules', this.value)"></div>
@@ -634,6 +684,8 @@ tbody tr:last-child td { border-bottom: none; }
 let currentUser = null;
 let techRefreshTimer = null;
 let ownerRefreshTimer = null;
+// 注册身份：OWNER 宠主（默认）/ TECHNICIAN 技师（需审核）
+let regRole = 'OWNER';
 // 登录凭证：登录时由服务端下发，之后每个请求都通过 X-Token 头带上。
 // 存 sessionStorage 而不是 localStorage —— 关掉标签页即失效，公共电脑上更安全。
 let authToken = sessionStorage.getItem('pet_token') || '';
@@ -710,6 +762,29 @@ function confirmModal(title, msg) {
     overlay.querySelector('#modalOk').onclick = () =>{ overlay.remove(); resolve(true); };
     overlay.querySelector('#modalCancel').onclick = () =>{ overlay.remove(); resolve(false); };
     overlay.addEventListener('click', e =>{ if (e.target === overlay) { overlay.remove(); resolve(false); } });
+  });
+}
+
+/**
+ * 带输入框的确认弹窗。
+ * 返回输入值（可能是空字符串），点取消返回 null —— 调用方必须区分这两者，
+ * 否则「点了取消」会被当成「填了空值」而误提交。
+ */
+function promptModal(title, msg, placeholder) {
+  return new Promise(resolve =>{
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = '<div class="modal-box"><h3>' + title + '</h3><p>' + msg + '</p>'
+      + '<input class="form-input" id="modalInput" style="margin-bottom:14px" placeholder="' + (placeholder||'') + '">'
+      + '<div class="modal-actions"><button class="btn btn-ghost btn-sm" id="modalCancel">取消</button>'
+      + '<button class="btn btn-primary btn-sm" id="modalOk">确定</button></div></div>';
+    document.body.appendChild(overlay);
+    const input = overlay.querySelector('#modalInput');
+    input.focus();
+    const done = v =>{ overlay.remove(); resolve(v); };
+    overlay.querySelector('#modalOk').onclick = () => done(input.value);
+    overlay.querySelector('#modalCancel').onclick = () => done(null);
+    overlay.addEventListener('click', e =>{ if (e.target === overlay) done(null); });
   });
 }
 
@@ -828,6 +903,15 @@ function assertPassword(pwd) {
   return true;
 }
 
+/** 注册身份：宠主注册即可用，技师要等审核 */
+function pickRegRole(role) {
+  regRole = role;
+  document.querySelectorAll('#regRolePicker .role-option').forEach(el =>{
+    el.classList.toggle('selected', el.dataset.role === role);
+  });
+  document.getElementById('regRoleHint').classList.toggle('hidden', role !== 'TECHNICIAN');
+}
+
 async function doRegister() {
   const cap = captchaPayload('register');
   const body = {
@@ -835,6 +919,7 @@ async function doRegister() {
     password: document.getElementById('regPass').value.trim(),
     realName: document.getElementById('regName').value.trim(),
     phone: document.getElementById('regPhone').value.trim(),
+    role: regRole,
     captchaId: cap.captchaId,
     captchaCode: cap.captchaCode
   };
@@ -846,8 +931,17 @@ async function doRegister() {
     const res = await apiFetch('/api/register', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
     const data = await res.json();
     if (data.success) {
-      toast('注册成功！请登录', 'success');
-      showTab('login');
+      if (data.needApproval) {
+        // 技师注册：不能直接登录，说清楚下一步，别让人反复试密码
+        toast('注册申请已提交，等待门店管理员审核', 'success');
+        showTab('login');
+        document.getElementById('authMsg').innerHTML =
+          '<div class="role-hint" style="margin-top:12px">账号 <b>' + esc(body.username) + '</b> 已提交审核，'
+          + '管理员通过后即可登录接单。审核期间登录会提示「等待管理员审核」。</div>';
+      } else {
+        toast('注册成功！请登录', 'success');
+        showTab('login');
+      }
     } else {
       toast(data.error || '注册失败', 'error');
       refreshCaptcha('register');
@@ -1165,22 +1259,35 @@ async function loadAdminUsers() {
   try {
     const users = await apiGet('/api/admin/users', true);
     if (!Array.isArray(users)) { c.innerHTML = '<div class="empty-state"><p>加载失败，请刷新重试</p></div>'; return; }
-  let html = '<div class="section-title">用户管理</div>'
-    + '<div style="margin-bottom:14px"><button class="btn btn-primary btn-sm" onclick="showAddUserForm()">添加用户</button></div>'
+  let html = '<div class="section-title">用户管理</div>';
+  const pendingUsers = users.filter(u => u.needApproval);
+  if (pendingUsers.length) {
+    html += '<div class="role-hint" style="margin-bottom:12px">有 <b>' + pendingUsers.length + '</b> 个注册申请等待审核：'
+      + pendingUsers.map(u => esc(u.username) + '（' + u.roleName + '）').join('、')
+      + '。技师审核通过后会自动创建技师档案，立即出现在可预约技师列表中。</div>';
+  }
+  html += '<div style="margin-bottom:14px"><button class="btn btn-primary btn-sm" onclick="showAddUserForm()">添加用户</button></div>'
     + '<div id="addUserArea"></div>'
     + '<div class="table-wrapper"><table><thead><tr><th>编号</th><th>账号</th><th>姓名</th><th>电话</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>';
   users.forEach(u =>{
     const roleIcons = { OWNER:'', TECHNICIAN:'', ADMIN:'' };
     const isAdmin = u.role === 'ADMIN';
     const isTech = u.role === 'TECHNICIAN';
-    const toggleText = u.status==='ACTIVE' ? '禁用' : '启用';
-    const toggleClass = u.status==='ACTIVE' ? 'btn-warning' : 'btn-success';
+    const isPending = u.status === 'PENDING';
+    const isActive = u.status === 'ACTIVE';
+    // 待审核 / 已拒绝不在「启用禁用」的语义里，按钮改成审核动作
+    const toggleText = isActive ? '禁用' : '启用';
+    const toggleClass = isActive ? 'btn-warning' : 'btn-success';
     html += '<tr><td>' + u.userId + '</td><td>' + esc(u.username) + '</td><td>' + esc(u.realName) + '</td><td>' + esc(u.phone) + '</td>'
       + '<td>' + (roleIcons[u.role]||'') + ' ' + u.roleName + '</td>'
-      + '<td><span class="badge ' + (u.status==='ACTIVE'?'badge-completed':'badge-cancelled') + '">' + (u.status==='ACTIVE'?'正常':'已禁用') + '</span></td>'
-      + '<td style="white-space:nowrap">';
+      + '<td>' + statusBadge(u) + '</td>'
+      + '<td class="col-actions">';
     if (isAdmin) {
       html += '<span style="color:#94a3b8;font-size:0.8em">不可操作</span>';
+    } else if (isPending) {
+      html += '<button class="btn btn-success btn-sm" onclick="approveUser(' + u.userId + ',\'' + esc(u.username) + '\',' + isTech + ')">通过审核</button>';
+      html += '<button class="btn btn-danger btn-sm" onclick="rejectUser(' + u.userId + ',\'' + esc(u.username) + '\')">拒绝</button>';
+      html += '<button class="btn btn-primary btn-sm" onclick="showEditUserForm('+u.userId+',\''+esc(u.username)+'\',\''+esc(u.realName)+'\',\''+esc(u.phone)+'\')">编辑</button>';
     } else {
       html += '<button class="btn btn-primary btn-sm" onclick="showEditUserForm('+u.userId+',\''+esc(u.username)+'\',\''+esc(u.realName)+'\',\''+esc(u.phone)+'\')">编辑</button>';
       html += '<button class="btn '+toggleClass+' btn-sm" onclick="toggleUser('+u.userId+',\''+toggleText+'\')">'+toggleText+'</button>';
@@ -1283,6 +1390,50 @@ async function toggleUser(id, action) {
   try {
     const res = await apiPost('/api/admin/users', { action:'toggle', userId:id });
     if (res.success) { toast('已'+action, 'success'); loadAdminUsers(); }
+    else { toast(res.error || '操作失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+/** 用户状态徽章：四种状态各有颜色，别用「非正常即禁用」糊在一起 */
+function statusBadge(u) {
+  const map = {
+    ACTIVE:   ['badge-completed', '正常'],
+    DISABLED: ['badge-cancelled', '已禁用'],
+    PENDING:  ['badge-pending',   '待审核'],
+    REJECTED: ['badge-cancelled', '审核未通过']
+  };
+  const item = map[u.status] || ['badge-cancelled', u.statusName || '未知'];
+  return '<span class="badge ' + item[0] + '">' + item[1] + '</span>';
+}
+
+/** 审核通过：技师会被要求填擅长项目，后台据此建立技师档案 */
+async function approveUser(id, username, isTech) {
+  let goodAt = '';
+  if (isTech) {
+    const input = await promptModal('通过审核',
+      '通过后将立即创建技师档案并出现在可预约列表中。请填写擅长项目（多个用逗号分隔，可留空）：',
+      '如：普通洗澡,精洗护理');
+    if (input === null) return;     // 点取消：什么都不做，别把 null 当空值提交
+    goodAt = input;
+  } else {
+    const ok = await confirmModal('通过审核', '确定通过账号 "' + username + '" 的注册申请吗？');
+    if (!ok) return;
+  }
+  try {
+    const res = await apiPost('/api/admin/users', { action:'approve', userId:id, goodAt:goodAt });
+    if (res.success) {
+      toast(isTech ? '审核通过，已创建技师档案' : '审核通过', 'success');
+      loadAdminUsers();
+    } else { toast(res.error || '审核失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
+}
+
+async function rejectUser(id, username) {
+  const ok = await confirmModal('拒绝申请', '确定拒绝 "' + username + '" 的注册申请吗？拒绝后该账号无法登录，管理员仍可删除该记录。');
+  if (!ok) return;
+  try {
+    const res = await apiPost('/api/admin/users', { action:'reject', userId:id });
+    if (res.success) { toast('已拒绝该注册申请', 'success'); loadAdminUsers(); }
     else { toast(res.error || '操作失败', 'error'); }
   } catch(e) { toast('网络错误', 'error'); }
 }

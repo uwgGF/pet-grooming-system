@@ -72,12 +72,13 @@ public class AuthController {
     public Map<String, Object> login(@Valid @RequestBody LoginRequest request) {
         // 验证码先于密码校验：挡掉脚本批量试密码，也避免把「账号是否存在」暴露给机器人
         requireCaptcha(request.captchaId(), request.captchaCode());
-        User user = userService.login(request.username(), request.password());
+        User user = userService.verifyCredentials(request.username(), request.password());
         if (user == null) {
-            throw ApiException.unauthorized("登录失败");
+            throw ApiException.unauthorized("账号或密码错误");
         }
-        if (!"ACTIVE".equals(user.getStatus())) {
-            throw ApiException.forbidden("账号已被禁用，请联系管理员");
+        // 密码对了才判断状态，这样「待审核」这类提示不会变成账号探测手段
+        if (!UserService.STATUS_ACTIVE.equals(user.getStatus())) {
+            throw ApiException.forbidden(UserService.getStatusLoginHint(user.getStatus()));
         }
 
         // 登录成功才签发会话：之后所有请求只认这个 token
@@ -143,14 +144,35 @@ public class AuthController {
             throw ApiException.badRequest("手机号格式不正确");
         }
 
-        // 公开注册只能是宠主，技师与管理员由后台创建
-        User user = userService.register(username, password, realName, phone, "OWNER");
+        // 注册身份只允许这两种：管理员账号永远只能由后台创建
+        String role = body.str("role", "OWNER");
+        if (role == null || role.isBlank()) {
+            role = "OWNER";
+        }
+        role = role.trim().toUpperCase();
+        if ("ADMIN".equals(role)) {
+            throw ApiException.forbidden("管理员账号不能自助注册");
+        }
+        if (!"OWNER".equals(role) && !"TECHNICIAN".equals(role)) {
+            throw ApiException.badRequest("注册身份不合法");
+        }
+
+        // 宠主注册即可用；技师要门店审核，先落 PENDING，审核通过才转 ACTIVE 并建技师档案
+        boolean needApproval = "TECHNICIAN".equals(role);
+        String initialStatus = needApproval ? UserService.STATUS_PENDING : UserService.STATUS_ACTIVE;
+
+        User user = userService.register(username, password, realName, phone, role, initialStatus);
         if (user == null) {
             throw ApiException.badRequest("注册失败，账号可能已被占用");
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", true);
         result.put("userId", user.getUserId());
+        result.put("role", user.getRole());
+        result.put("roleName", UserService.getRoleName(user.getRole()));
+        result.put("status", user.getStatus());
+        result.put("statusName", UserService.getStatusName(user.getStatus()));
+        result.put("needApproval", needApproval);
         return result;
     }
 

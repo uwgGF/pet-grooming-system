@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS users (
   real_name   VARCHAR(50)  NOT NULL,
   phone       VARCHAR(20)  NOT NULL,
   role        VARCHAR(20)  NOT NULL COMMENT 'ADMIN/OWNER/TECHNICIAN',
-  status      VARCHAR(20)  NOT NULL DEFAULT 'ACTIVE',
+  status      VARCHAR(20)  NOT NULL DEFAULT 'ACTIVE'
+              COMMENT 'PENDING 待审核/ACTIVE 正常/DISABLED 已禁用/REJECTED 审核未通过',
   create_time DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uk_username (username),
   KEY idx_role (role)

@@ -51,6 +51,9 @@ public class AdminUserController {
             view.put("role", user.getRole());
             view.put("roleName", UserService.getRoleName(user.getRole()));
             view.put("status", user.getStatus());
+            view.put("statusName", UserService.getStatusName(user.getStatus()));
+            // 待审核标记，前端据此显示「通过 / 拒绝」按钮并置顶提醒
+            view.put("needApproval", UserService.STATUS_PENDING.equals(user.getStatus()));
             // 技师账号可能还没建技师档案，前端据此显示「建档」按钮
             if ("TECHNICIAN".equals(user.getRole())) {
                 Technician tech = dataStore.getTechnicianByUserId(user.getUserId());
@@ -78,8 +81,73 @@ public class AdminUserController {
             return edit(body);
         } else if ("createTechProfile".equals(action)) {
             return createTechProfile(body);
+        } else if ("approve".equals(action)) {
+            return approve(body);
+        } else if ("reject".equals(action)) {
+            return reject(body);
         }
         throw ApiException.badRequest("未知操作");
+    }
+
+    /**
+     * 审核通过技师注册申请。
+     *
+     * 两件事同一个动作里完成：把账号转正 + 建技师档案。
+     * 不拆成两步，是因为「账号能登录但还没有技师档案」会进到一个空白的技师端，
+     * 登录后什么也做不了，看起来像系统坏了。
+     */
+    private Map<String, Object> approve(Body body) {
+        Integer userId = body.integer("userId");
+        if (userId == null) {
+            throw ApiException.badRequest("缺少userId");
+        }
+        User target = dataStore.getUserById(userId);
+        if (target == null) {
+            throw ApiException.notFound("用户不存在");
+        }
+        if (!UserService.STATUS_PENDING.equals(target.getStatus())) {
+            throw ApiException.badRequest("该账号不在待审核状态，无需重复审核");
+        }
+        String goodAt = body.str("goodAt", "").trim();
+        if (Validators.tooLong(goodAt, 100)) {
+            throw ApiException.badRequest("擅长项目最多 100 个字符");
+        }
+
+        target.setStatus(UserService.STATUS_ACTIVE);
+        dataStore.updateUser(target);
+
+        int techId = 0;
+        if ("TECHNICIAN".equals(target.getRole())) {
+            Technician profile = dataStore.getTechnicianByUserId(userId);
+            if (profile == null) {
+                Technician tech = new Technician(0, userId, goodAt, "ON_DUTY");
+                dataStore.addTechnician(tech);
+                techId = tech.getTechId();
+            } else {
+                techId = profile.getTechId();
+            }
+        }
+        return Map.of("success", true, "userId", userId, "techId", techId);
+    }
+
+    /** 审核不通过：保留账号记录便于追溯，不直接删，管理员确认后可另行删除 */
+    private Map<String, Object> reject(Body body) {
+        Integer userId = body.integer("userId");
+        if (userId == null) {
+            throw ApiException.badRequest("缺少userId");
+        }
+        User target = dataStore.getUserById(userId);
+        if (target == null) {
+            throw ApiException.notFound("用户不存在");
+        }
+        if (!UserService.STATUS_PENDING.equals(target.getStatus())) {
+            throw ApiException.badRequest("该账号不在待审核状态");
+        }
+        target.setStatus(UserService.STATUS_REJECTED);
+        dataStore.updateUser(target);
+        // 万一之前有会话（理论上待审核拿不到 token），一并清掉
+        tokenStore.revokeAll(userId);
+        return Map.of("success", true, "userId", userId, "status", target.getStatus());
     }
 
     private Map<String, Object> add(Body body) {
@@ -148,6 +216,13 @@ public class AdminUserController {
         }
         if ("ADMIN".equals(target.getRole())) {
             throw ApiException.forbidden("不能禁用管理员账号");
+        }
+        // 待审核 / 已拒绝的账号必须先走审核流程，否则「启用」会绕过审核
+        if (UserService.STATUS_PENDING.equals(target.getStatus())) {
+            throw ApiException.badRequest("该账号待审核，请先通过或拒绝审核");
+        }
+        if (UserService.STATUS_REJECTED.equals(target.getStatus())) {
+            throw ApiException.badRequest("该账号审核未通过，如需恢复请删除后重新注册");
         }
         target.setStatus("ACTIVE".equals(target.getStatus()) ? "DISABLED" : "ACTIVE");
         dataStore.updateUser(target);
