@@ -118,6 +118,21 @@ java -cp out app.Main
 | 宠主 | `user1` | `user18888` |
 | 技师 | `tech1` | `123456` |
 
+### 关于课程练习
+
+`src/com/pet/`（主项目）零依赖，`javac` 直接编译即可。
+
+`src/recharge/`（会员充值系统）使用 SQLite 作为存储，需要额外下载驱动
+`org.xerial:sqlite-jdbc:3.42.0.0`（[Maven Central](https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.42.0.0/sqlite-jdbc-3.42.0.0.jar)），
+放入 `lib/` 后运行：
+
+```bash
+java -cp "out:lib/*" recharge.RechargeMain      # Git Bash / macOS / Linux
+java -cp "out;lib/*" recharge.RechargeMain      # PowerShell / cmd
+```
+
+为保持仓库轻量，该 jar（13 MB）未纳入版本控制。
+
 ---
 
 ## 接口一览
