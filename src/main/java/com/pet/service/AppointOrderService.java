@@ -209,9 +209,11 @@ public class AppointOrderService {
     }
 
     /**
-     * 技师开始服务（已接单 → 服务中）
+     * 技师开始服务（已接单 → 服务中），同时记下「顾客已到店」的签到时间。
      *
-     * 正常情况下由定时任务在预约开始时间自动触发，这里是技师提前开工的入口。
+     * 签到与开工合并成一个动作，是刻意的：让技师点两次按钮一定会有人漏点第二次，
+     * 而漏点签到的后果（被判定爽约、不结算）不该由一次漏点承担。
+     * checkin_time 是到点判「按时完工」还是判「爽约」的唯一依据。
      */
     public boolean startOrder(int techId, int orderId) {
         AppointOrder order = dataStore.getAppointOrderById(orderId);
@@ -233,7 +235,9 @@ public class AppointOrderService {
             System.out.println(error("  订单状态已被其他操作改变，请刷新后重试"));
             return false;
         }
-        System.out.println(success("  已开始服务，订单进入服务中状态"));
+        // 状态改成 IN_SERVICE 之后才写签到：签到带状态条件，已取消/已爽约的单写不进去
+        boolean firstCheckin = dataStore.markCheckin(orderId, LocalDateTime.now().format(FMT)) > 0;
+        System.out.println(success("  顾客已到店签到" + (firstCheckin ? "并" : "（此前已签到），") + "开始服务"));
         return true;
     }
 
@@ -283,6 +287,12 @@ public class AppointOrderService {
             return false;
         }
         order.setOrderStatus("COMPLETED");
+        // 能走到「完工」就说明顾客确实到店了：即便前面漏点签到，这里补上，
+        // 避免订单已结算却有「未签到」的痕迹，影响对账与事后追溯
+        if (!order.isCheckedIn()) {
+            dataStore.markCheckin(orderId, LocalDateTime.now().format(FMT));
+            order.setCheckinTime(LocalDateTime.now().format(FMT));
+        }
 
         ServiceItem item = dataStore.getServiceItemById(order.getItemId());
         double price = item != null ? item.getPrice() : 0;
@@ -427,8 +437,9 @@ public class AppointOrderService {
     }
 
     private boolean isValidStatus(String status) {
-        return "PENDING".equals(status) || "IN_SERVICE".equals(status)
-                || "COMPLETED".equals(status) || "CANCELLED".equals(status);
+        return "PENDING".equals(status) || "CONFIRMED".equals(status)
+                || "IN_SERVICE".equals(status) || "COMPLETED".equals(status)
+                || "CANCELLED".equals(status) || "NO_SHOW".equals(status);
     }
 
     /**
@@ -437,9 +448,14 @@ public class AppointOrderService {
      * 规则：
      *   PENDING（改造前的历史单）未到期      → CONFIRMED，自动接单
      *   PENDING 已过结束时间                → CANCELLED，视为错过
-     *   CONFIRMED 到开始时间                → IN_SERVICE，自动开工
-     *   CONFIRMED 已过结束时间（从未开工）   → IN_SERVICE → COMPLETED，补一次自动完工
+     *   CONFIRMED 到开始时间                → IN_SERVICE（仅改状态，不代替技师签到）
+     *   CONFIRMED 已过结束时间              → 已签到：IN_SERVICE → COMPLETED 并结算
+     *                                        未签到：NO_SHOW，不扣款、不计流水
      *   IN_SERVICE 已过结束时间             → COMPLETED + 自动支付 + 写流水
+     *
+     * 「到点自动完工扣款」成立的前提是顾客真的来了。以前只要时段过完就扣钱，
+     * 顾客爽约时技师白等一小时、顾客还被扣款，双方都会投诉；
+     * 所以这里用 checkin_time 做分水岭：没有签到记录的单一律判爽约，不动资金。
      *
      * 每个迁移都用「条件更新」，多实例同时扫、或与技师手动操作撞上，
      * 也只有一个能改成功，不会重复扣款或重复记流水。
@@ -474,7 +490,15 @@ public class AppointOrderService {
 
             if ("CONFIRMED".equals(status)) {
                 if (!now.isBefore(end)) {
-                    // 时段已结束但一直没开工：补一次迁移，再走结算
+                    // 时段结束，但技师从头到尾没确认顾客到场：判爽约，不收款
+                    if (!order.isCheckedIn()) {
+                        if (dataStore.updateOrderStatusIfCurrent(orderId, "CONFIRMED", "NO_SHOW") > 0) {
+                            System.out.println("[自动流转] 订单 " + orderId
+                                    + " 时段结束仍无到店签到，判定爽约（不扣款、不计流水）");
+                        }
+                        continue;
+                    }
+                    // 已签到却没开工：补一次迁移，再走正常结算
                     if (dataStore.updateOrderStatusIfCurrent(orderId, "CONFIRMED", "IN_SERVICE") == 0) {
                         continue;
                     }
@@ -488,7 +512,7 @@ public class AppointOrderService {
                 continue;
             }
 
-            // IN_SERVICE
+            // IN_SERVICE：技师已确认到场（或已开工），到点按完成结算
             if (!now.isBefore(end)) {
                 finishAndSettle(order, "[自动流转] 时段结束自动完工");
             }
@@ -502,6 +526,9 @@ public class AppointOrderService {
      *
      * 走与自动结算同一条路径，保证「后台点完成」也会产生支付记录与流水，
      * 否则营收统计里会少掉这些单。
+     *
+     * 也是「爽约」的申诉出口：顾客其实来了、技师忘了点开始服务，
+     * 管理员把 NO_SHOW 改成已完成即可补结算。
      */
     public boolean adminComplete(int orderId) {
         AppointOrder order = dataStore.getAppointOrderById(orderId);
@@ -526,7 +553,7 @@ public class AppointOrderService {
             }
             order.setOrderStatus("IN_SERVICE");
         }
-        return finishAndSettle(order, "管理员标记完工");
+        return finishAndSettle(order, "NO_SHOW".equals(status) ? "管理员改判到场并结算" : "管理员标记完工");
     }
 
     /** 兼容旧调用名 */
@@ -553,6 +580,7 @@ public class AppointOrderService {
             case "IN_SERVICE": return "服务中";
             case "COMPLETED": return "已完成";
             case "CANCELLED": return "已取消";
+            case "NO_SHOW": return "爽约未到店";
             default: return "未知";
         }
     }

@@ -340,6 +340,8 @@ tbody tr:last-child td { border-bottom: none; }
 .badge-in_service { background: var(--primary-light); border-color: #d9ecff; color: var(--primary); }
 .badge-completed { background: #f0f9eb; border-color: #e1f3d8; color: var(--success); }
 .badge-cancelled { background: #fef0f0; border-color: #fde2e2; color: var(--danger); }
+/* 爽约：既不是完成也不是取消，用中性灰区分，避免看着像「失败」 */
+.badge-no_show { background: #f4f4f5; border-color: #e4e4e7; color: #71717a; }
 .badge-paid { background: #f0f9eb; border-color: #e1f3d8; color: var(--success); }
 
 /* ===== 数据统计卡 ===== */
@@ -1102,6 +1104,17 @@ async function loadMyOrders() {
         + '</div>';
     } else if (o.orderStatus === 'COMPLETED') {
       html += '<div class="order-footer" style="justify-content:flex-start"><span class="badge badge-pending">待结算</span></div>';
+    } else if (o.orderStatus === 'NO_SHOW') {
+      // 爽约不是「失败」，重点是把「没扣钱」讲清楚，否则用户会以为被偷偷计费了
+      html += '<div class="order-footer" style="justify-content:flex-start;gap:10px">'
+        + '<span class="badge badge-no_show">未到店 · 未扣款</span>'
+        + '<span style="font-size:0.82em;color:var(--text-secondary)">技师未确认到店，本单未产生任何费用。若您实际已到店，请联系门店核实。</span>'
+        + '</div>';
+    }
+    // 已确认到店时给一颗定心丸：这一单会正常结算，不会被判爽约
+    if (o.checkedIn && o.orderStatus !== 'COMPLETED' && o.orderStatus !== 'NO_SHOW') {
+      html += '<div class="order-footer" style="justify-content:flex-start">'
+        + '<span style="font-size:0.82em;color:var(--success)">技师已确认到店 · ' + (o.checkinTime || '') + '</span></div>';
     }
     // 服务开始前都可以取消（已接单也允许）
     if (o.orderStatus === 'PENDING' || o.orderStatus === 'CONFIRMED') {
@@ -1151,7 +1164,7 @@ async function loadPendingOrders() {
   const pendingPill = document.querySelector('#techNav .nav-pill-primary');
   if (pendingPill) pendingPill.innerHTML = ' 待服务' + (orders.length ? ' <span style="background:#fff;color:#6366f1;padding:1px 7px;border-radius:10px;font-size:0.75em;margin-left:4px;font-weight:700">' + orders.length + '</span>' : '');
   if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon"></div><p>暂无待服务预约</p></div>'; startTechAutoRefresh(); return; }
-  let html = '<div class="section-title">待服务与进行中 <span style="font-weight:400;font-size:0.82em;color:var(--text-secondary)">（系统按预约时间自动推进，每15秒刷新）</span></div>';
+  let html = '<div class="section-title">待服务与进行中 <span style="font-weight:400;font-size:0.82em;color:var(--text-secondary)">（系统按预约时间自动推进，每15秒刷新；请务必在时段结束前点「顾客已到店，开始服务」，否则会被判为爽约且不结算）</span></div>';
   orders.forEach(o =>{
     html += '<div class="order-card"><div class="order-header"><span class="order-id">#' + o.orderId + '</span>'
       + '<span class="' + badgeClass(o.orderStatus) + '">' + o.statusName + '</span></div>'
@@ -1162,9 +1175,14 @@ async function loadPendingOrders() {
       + '<div><span class="label">时段</span><br>' + o.timeSlot + '</div>'
       + '</div>';
     if (o.orderStatus === 'IN_SERVICE') {
-      html += '<div class="order-footer"><button class="btn btn-warning btn-sm" onclick="completeOrder(' + o.orderId + ')">完成服务并结算</button></div>';
+      html += '<div class="order-footer" style="justify-content:space-between;align-items:center">'
+        + '<span style="font-size:0.82em;color:var(--success)">已到店签到 · ' + (o.checkinTime || '时间未记录') + '</span>'
+        + '<button class="btn btn-warning btn-sm" onclick="completeOrder(' + o.orderId + ')">完成服务并结算</button></div>';
     } else {
-      html += '<div class="order-footer"><button class="btn btn-success btn-sm" onclick="startOrder(' + o.orderId + ')">开始服务</button></div>';
+      // 签到与开工合并成一个按钮：漏点的代价是「到点判爽约、不结算」，所以只让点一次
+      html += '<div class="order-footer" style="justify-content:space-between;align-items:center">'
+        + '<span style="font-size:0.82em;color:var(--text-secondary)">' + (o.checkedIn ? '已签到 · ' + (o.checkinTime || '') : '尚未确认顾客到店') + '</span>'
+        + '<button class="btn btn-success btn-sm" onclick="startOrder(' + o.orderId + ')">顾客已到店，开始服务</button></div>';
     }
     html += '</div>';
   });
@@ -1173,11 +1191,11 @@ async function loadPendingOrders() {
 }
 
 async function startOrder(id) {
-  const ok = await confirmModal('开始服务', '确认已到店并开始为该宠主服务？');
+  const ok = await confirmModal('顾客已到店', '确认顾客已到店并开始服务？此操作会记录到店签到时间，同时订单进入服务中，时段结束后自动结算。');
   if (!ok) return;
   try {
     const res = await apiPost('/api/orders', { action:'start', orderId:id });
-    if (res.success) { toast('已开始服务', 'success'); loadPendingOrders(); }
+    if (res.success) { toast('已签到并开始服务', 'success'); loadPendingOrders(); }
     else { toast(res.error || '操作失败', 'error'); }
   } catch(e) { toast('网络错误', 'error'); }
 }
@@ -1233,6 +1251,8 @@ async function loadAdminStats() {
       + '<div class="stat-card stat-service"><div class="stat-icon"></div><div class="stat-num">' + (s.inServiceOrders||0) + '</div><div class="stat-label">服务中</div></div>'
       + '<div class="stat-card stat-2"><div class="stat-icon"></div><div class="stat-num">' + s.completedOrders + '</div><div class="stat-label">已完成</div></div>'
       + '<div class="stat-card stat-3"><div class="stat-icon"></div><div class="stat-num">' + s.cancelledOrders + '</div><div class="stat-label">已取消</div></div>'
+      // 爽约单独立统计：既不计入完成、也不算营收，混进任何一边都会让口径失真
+      + '<div class="stat-card stat-3"><div class="stat-icon"></div><div class="stat-num">' + (s.noShowOrders||0) + '</div><div class="stat-label">爽约未到店（未扣款）</div></div>'
       + '<div class="stat-card stat-4"><div class="stat-icon"></div><div class="stat-num">¥' + s.totalRevenue + '</div><div class="stat-label">总流水 · 已收款 ¥' + Number(s.paidAmount||0).toFixed(2) + '</div></div>'
       + '</div>';
     if (s.itemPopularity && s.itemPopularity.length >0) {
@@ -1715,17 +1735,24 @@ async function loadAllOrders() {
     + '<div class="table-wrapper"><table><thead><tr><th>ID</th><th>宠主</th><th>技师</th><th>项目</th><th>日期</th><th>时段</th><th>状态</th><th>支付</th><th>操作</th></tr></thead><tbody>';
   orders.forEach(o =>{
     html += '<tr><td>#' + o.orderId + '</td><td>' + esc(o.userName) + '</td><td>' + esc(o.techName) + '</td><td>' + esc(o.itemName) + '</td><td>' + o.appointDate + '</td><td>' + o.timeSlot + '</td>'
-      + '<td><span class="' + badgeClass(o.orderStatus) + '">' + o.statusName + '</span></td>'
+      + '<td><span class="' + badgeClass(o.orderStatus) + '">' + o.statusName + '</span>'
+      // 签到只显示时分：订单本身已有日期，再重复一遍日期会把 9 列的表撑到横向滚动
+      + (o.checkedIn
+          ? '<div style="font-size:0.74em;color:var(--text-secondary);margin-top:3px;white-space:nowrap">到店 ' + (o.checkinTime || '').slice(11, 16) + '</div>'
+          : (o.orderStatus === 'CANCELLED' ? ''
+              : '<div style="font-size:0.74em;color:var(--danger);margin-top:3px;white-space:nowrap">未签到</div>'))
+      + '</td>'
       + '<td>' + (o.paid
           ? '<span class="badge badge-paid">¥' + Number(o.payAmount || 0).toFixed(2) + '</span>'
           : '<span style="color:var(--text-secondary);font-size:0.85em">未支付</span>') + '</td>'
-      + '<td style="white-space:nowrap">'
-      + '<select class="form-input" style="padding:4px 8px;font-size:0.78em;width:auto;display:inline-block;vertical-align:middle" id="status_' + o.orderId + '">'
+      + '<td style="white-space:normal;min-width:190px">'
+      + '<select class="form-input" style="padding:4px 8px;font-size:0.78em;width:auto;display:inline-block;vertical-align:middle;margin:0 4px 4px 0" id="status_' + o.orderId + '">'
       + '<option value="CONFIRMED"' + (o.orderStatus==='CONFIRMED'?' selected':'') + '>已接单</option>'
       + '<option value="PENDING"' + (o.orderStatus==='PENDING'?' selected':'') + '>待接单</option>'
       + '<option value="IN_SERVICE"' + (o.orderStatus==='IN_SERVICE'?' selected':'') + '>服务中</option>'
       + '<option value="COMPLETED"' + (o.orderStatus==='COMPLETED'?' selected':'') + '>已完成</option>'
       + '<option value="CANCELLED"' + (o.orderStatus==='CANCELLED'?' selected':'') + '>已取消</option>'
+      + '<option value="NO_SHOW"' + (o.orderStatus==='NO_SHOW'?' selected':'') + '>爽约未到店</option>'
       + '</select>'
       + '<button class="btn btn-primary btn-sm" onclick="changeOrderStatus(' + o.orderId + ')">修改</button>'
       + '<button class="btn btn-danger btn-sm" onclick="deleteOrder(' + o.orderId + ')">删除</button>'

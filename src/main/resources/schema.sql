@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS appoint_order (
   appoint_date DATE        NOT NULL,
   time_slot    VARCHAR(20) NOT NULL,
   order_status VARCHAR(20) NOT NULL DEFAULT 'CONFIRMED'
-               COMMENT 'PENDING(历史)/CONFIRMED/IN_SERVICE/COMPLETED/CANCELLED',
+               COMMENT 'PENDING(历史)/CONFIRMED/IN_SERVICE/COMPLETED/CANCELLED/NO_SHOW(爽约未到店)',
   -- 支付状态与订单状态分离：订单「完成」是服务事实，「已支付」是资金事实，
   -- 真实系统里两者可能不同步（支付异步回调、退款），所以单独存而不复用订单状态。
   payment_status VARCHAR(20) NOT NULL DEFAULT 'UNPAID'
@@ -59,8 +59,13 @@ CREATE TABLE IF NOT EXISTS appoint_order (
   pay_amount   DECIMAL(10,2) DEFAULT NULL COMMENT '实付金额，冻结下单时的项目价',
   pay_method   VARCHAR(20)  DEFAULT NULL COMMENT 'MOCK 为模拟支付，接入真实渠道后写 WECHAT/ALIPAY',
   pay_time     DATETIME     DEFAULT NULL COMMENT '支付成功时间',
+  -- 到店签到时间：技师点「顾客已到店，开始服务」时写入。
+  -- 它是「到点自动完工扣款」与「判爽约不扣款」的分水岭——没有任何人确认顾客到场，
+  -- 系统就不该仅凭预约时段扣钱。为 NULL 表示至结束时间都没人确认到场。
+  checkin_time DATETIME     DEFAULT NULL COMMENT '顾客到店签到时间，NULL 表示未签到（将判爽约）',
   create_time  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  -- 有效占位标识：CONFIRMED / IN_SERVICE / PENDING 参与唯一性，已完成或已取消为 NULL（NULL 不冲突）
+  -- 有效占位标识：CONFIRMED / IN_SERVICE / PENDING 参与唯一性，已完成、已取消、已爽约为 NULL（NULL 不冲突）
+  -- 爽约不占位是有意的：顾客没来，这个时段应该能被别人重新预约。
   -- 作用：并发下单时靠数据库拦住「同一技师同一时段两张有效单」，
   --       Java 端的先查后插存在竞态窗口，单靠它挡不住。
   active_slot  VARCHAR(64) GENERATED ALWAYS AS (

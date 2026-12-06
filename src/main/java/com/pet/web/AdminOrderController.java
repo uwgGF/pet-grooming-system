@@ -94,7 +94,7 @@ public class AdminOrderController {
     private boolean isValidStatus(String status) {
         return "PENDING".equals(status) || "CONFIRMED".equals(status)
                 || "IN_SERVICE".equals(status) || "COMPLETED".equals(status)
-                || "CANCELLED".equals(status);
+                || "CANCELLED".equals(status) || "NO_SHOW".equals(status);
     }
 
     // ==================== 经营统计 ====================
@@ -108,6 +108,9 @@ public class AdminOrderController {
         stats.put("totalOrders", dataStore.countTotalOrders());
         stats.put("completedOrders", dataStore.countCompletedOrders());
         stats.put("cancelledOrders", dataStore.countCancelledOrders());
+        // 爽约单独统计：它既不是「完成」也不是「取消」，是服务没发生，
+        // 混进任何一边都会让订单数与营收口径失真
+        stats.put("noShowOrders", dataStore.countByStatus("NO_SHOW"));
         stats.put("inServiceOrders", dataStore.countInServiceOrders());
         // 待服务 = 已接单 + 历史待接单，前端只显示一个数字
         int pending = dataStore.countByStatus("PENDING");

@@ -78,7 +78,8 @@ public class DataStore {
             // 未支付的单 pay_amount 为 NULL，getDouble 会返回 0，用包装类型区分「0 元」与「没付过」
             rs.getObject("pay_amount") == null ? null : rs.getDouble("pay_amount"),
             rs.getString("pay_method"),
-            rs.getString("pay_time"));
+            rs.getString("pay_time"),
+            rs.getString("checkin_time"));
 
     private static final RowMapper<ServiceLog> LOG_MAPPER = (rs, i) -> new ServiceLog(
             rs.getInt("log_id"),
@@ -287,6 +288,20 @@ public class DataStore {
     public int updateOrderStatusIfCurrent(int orderId, String from, String to) {
         return jdbc.update("UPDATE appoint_order SET order_status = ? "
                 + "WHERE order_id = ? AND order_status = ?", to, orderId, from);
+    }
+
+    /**
+     * 顾客到店签到：只写 checkin_time，不动订单状态。
+     *
+     * 幂等：已经有签到时间的单不会被覆盖，重复点击保留第一次的到场时间。
+     * 已取消的单不允许补签（这单本来就没发生）；已完成/已爽约的单允许补签，
+     * 用于「技师忘了点、事后管理员核实」的补救场景。
+     */
+    public int markCheckin(int orderId, String time) {
+        return jdbc.update("UPDATE appoint_order SET checkin_time = ? "
+                        + "WHERE order_id = ? AND checkin_time IS NULL "
+                        + "AND order_status <> 'CANCELLED'",
+                time, orderId);
     }
 
     public AppointOrder getAppointOrderById(int orderId) {

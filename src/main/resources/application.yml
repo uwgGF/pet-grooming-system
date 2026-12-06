@@ -1,5 +1,14 @@
 server:
-  port: 8888
+  port: 8899
+  # 只开 HTTPS，不再同时监听明文端口：
+  #   同时开 HTTP 会让「以为走的是加密链路」的请求其实在明文传输，
+  #   密码、会话 token、验证码全部裸奔，不如让 http:// 直接连不上来得明确。
+  ssl:
+    enabled: true
+    key-store: classpath:keystore.p12
+    key-store-password: <removed>
+    key-store-type: PKCS12
+    key-alias: pet-grooming
   servlet:
     encoding:
       charset: UTF-8

@@ -60,6 +60,10 @@ public class OrderViewAssembler {
             view.put("payMethod", order.getPayMethod());
             view.put("payTime", order.getPayTime());
             view.put("paid", order.isPaid());
+            // 到店签到：前端据此显示「已到店 10:03」或「未签到」，
+            // 也是顾客判断自己会不会被扣款的依据
+            view.put("checkinTime", order.getCheckinTime());
+            view.put("checkedIn", order.isCheckedIn());
             list.add(view);
         }
         return list;
