@@ -28,3 +28,8 @@ config/db.properties
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 本地 CA 私钥与签发请求：只在本机保存，不进仓库
+# （仓库里只放签好的服务端证书和对外分发的 CA 公钥证书 certs/pet-ca.cer）
+certs/*.p12
+certs/*.csr

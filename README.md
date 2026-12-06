@@ -451,30 +451,97 @@ CONFIRMED ──到开始时间──▶ IN_SERVICE ──到结束时间──�
 让 `http://` 直接连不上，比让它自动跳转更能暴露配置错误。实测明文请求会收到
 `400 Bad Request: This is not a TLS port`。
 
-### 证书从哪来
+### 证书结构：本地 CA + 服务端证书
 
-`src/main/resources/keystore.p12` 是**自签证书**，只为局域网演示准备，用 JDK 的
-`keytool` 生成（SAN 里同时写了局域网 IP、`127.0.0.1` 和 `localhost`）：
+`src/main/resources/keystore.p12` 里装的不是一张孤零零的自签证书，而是一条两级链：
 
-```bash
-keytool -genkeypair -alias pet-grooming -keyalg RSA -keysize 2048 -storetype PKCS12 \
-  -keystore src/main/resources/keystore.p12 -validity 3650 -storepass <removed> \
-  -dname "CN=10.200.139.156, OU=IT, O=PetGrooming, L=Beijing, ST=Beijing, C=CN" \
-  -ext "SAN=IP:10.200.139.156,IP:127.0.0.1,DNS:localhost"
+```
+Pet Grooming Local CA（本地根证书，自签，CA:true）
+    └── CN=10.200.139.156（服务端证书，SAN 含 IP / 127.0.0.1 / localhost）
 ```
 
-换了局域网 IP，或者证书过期，改成新 IP 重新生成一份、覆盖同名文件即可，代码不用动。
+这么做的原因很实际：**只要设备信任了这张根证书，以后换 IP、换机器、证书续期，
+重新签一张就行，不用让每台手机再装一次**。如果直接用单张自签证书当服务端证书，
+每次重签都得重新导入一遍，设备越多越麻烦。
 
-### 浏览器会报警，这是正常的
+根证书公钥放在 `certs/pet-ca.cer`，同时拷了一份到 `src/main/resources/static/pet-ca.crt`，
+所以可以直接从服务上下载：<https://10.200.139.156:8899/pet-ca.crt>
+（Spring 会自动带上 `application/x-x509-ca-cert` 类型，安卓的证书安装器认这个 MIME）。
 
-自签证书没有第三方 CA 签名，浏览器无法验证「你就是你说的那个站点」，所以会拦：
+**根证书私钥 `certs/pet-ca.p12` 不进仓库**（已在 `.gitignore` 里）。这不是洁癖：
+谁拿到这份私钥，就能签发任何域名的证书并让你的设备无条件信任。它只该待在这台机器上。
 
-- 桌面 Chrome / Edge：点「高级」→「继续前往 10.200.139.156（不安全）」
-- 手机 Chrome：点「高级」→「继续前往」
-- iOS Safari：点「显示详细信息」→「访问此网站」
+### 让浏览器不再报警：把根证书装到设备上
 
-要消除警告只能换受信任证书：内网可自建 CA 并让设备安装根证书，公网则申请
-Let's Encrypt 或商业证书（且必须用域名，CA 不给纯 IP 签发）。
+浏览器报警的原因是「这张证书的签发者不在我的信任列表里」，而不是加密没生效。
+把 CA 装进系统信任列表，地址栏就会变成正常的锁。分三种设备：
+
+**Windows（Edge / Chrome 共用系统证书库）**
+
+1. 下载 `certs/pet-ca.cer`（或访问服务上的 `/pet-ca.crt`）
+2. 双击 → 安装证书 → 存储位置选「**本地计算机**」→ 下一步
+3. 选「将所有的证书都放入下列存储」→ 浏览 → **受信任的根证书颁发机构** → 确定
+4. 完成，弹「安全警告」点「是」；**完全关闭浏览器再打开**（Chrome 有证书缓存）
+
+   命令行等价做法（当前用户，不需要管理员）：`certutil -user -addstore Root certs\pet-ca.cer`
+
+   需要撤销时：`certutil -user -delstore Root "Pet Grooming Local CA"`
+   （证书 SHA1 指纹 `06:2C:DE:39:9C:C1:B7:92:2C:AE:D0:ED:91:BF:86:CF:43:03:A1:FB`）
+
+**Android**
+
+1. 手机上打开 <https://10.200.139.156:8899/pet-ca.crt> 下载（首次仍会提示不安全，先「继续前往」）
+2. 设置 → 安全 → 加密与凭据 → 安装证书 → **CA 证书** → 选刚下载的文件
+   （不同品牌路径略有差异，小米在「密码与安全」、华为在「安全 → 更多安全设置」）
+3. 系统会要求设置锁屏密码/PIN，按提示设置（安卓强制要求，否则不允许装 CA）
+4. 关掉浏览器重开，地址栏锁标正常
+
+**iOS / iPadOS**
+
+1. Safari 打开 <https://10.200.139.156:8899/pet-ca.crt> → 允许下载配置描述文件
+2. 设置 → 已下载描述文件 → 安装（需要输入锁屏密码）
+3. **关键一步**：设置 → 通用 → 关于本机 → **证书信任设置** → 打开
+   「Pet Grooming Local CA」的开关。不做这步，证书装了也不生效
+4. 重开 Safari
+
+装完可以用 `curl --cacert certs/pet-ca.cer https://10.200.139.156:8899/` 自测：
+返回 200 而不是证书错误，说明信任链成立（Windows 自带的 curl 走 schannel，会因
+本地 CA 没有吊销列表报 `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`，加 `--ssl-no-revoke`
+即可，浏览器不受此影响）。
+
+### 重签一张服务端证书
+
+换了局域网 IP 或证书快过期时，只重签服务端证书，根证书不动、设备不用重装：
+
+```bash
+# 1) 生成新的服务端密钥与请求（也可以沿用现有 keystore 里的私钥）
+keytool -genkeypair -alias pet-grooming -keyalg RSA -keysize 2048 -storetype PKCS12 \
+  -keystore src/main/resources/keystore.p12 -storepass <removed> \
+  -dname "CN=10.200.139.156, OU=IT, O=PetGrooming, C=CN"
+
+# 2) 由本地 CA 签发，SAN 换成新的 IP
+keytool -certreq -alias pet-grooming -keystore src/main/resources/keystore.p12 \
+  -storepass <removed> -file certs/server.csr
+keytool -gencert -alias pet-ca -keystore certs/pet-ca.p12 -storepass <removed> \
+  -infile certs/server.csr -outfile certs/server.cer -rfc -validity 3650 \
+  -ext SAN=IP:10.200.139.156,IP:127.0.0.1,DNS:localhost \
+  -ext EKU=serverAuth -ext KU=digitalSignature,keyEncipherment
+
+# 3) 导入（先 CA 后服务端证书，顺序不能反）
+keytool -importcert -alias pet-ca -keystore src/main/resources/keystore.p12 \
+  -storepass <removed> -file certs/pet-ca.cer -noprompt
+keytool -importcert -alias pet-grooming -keystore src/main/resources/keystore.p12 \
+  -storepass <removed> -file certs/server.cer
+```
+
+如果连根证书也重新生成了（比如私钥丢了），设备必须重新安装一次新的根证书。
+
+### 为什么公网不能用这套
+
+本地 CA 只对「你亲手装过它的设备」有效。要让任意访客都看到正常锁标，必须用
+公共 CA 签发的证书：Let's Encrypt 免费但**只给域名签发，不给纯 IP**，
+所以正式上线前得先有域名并解析到服务器。内网自建 CA 是演示期的合理折中，
+不是上线方案。
 
 ### 换成正式证书时改哪里
 
@@ -485,7 +552,7 @@ Let's Encrypt 或商业证书（且必须用域名，CA 不给纯 IP 签发）�
 
 ## 已知限制
 
-- **自签证书**：传输层已加密，但证书不受信任，浏览器会警告；对外服务需换成 CA 签发的证书（见上一节）
+- **证书只对装过根证书的设备有效**：已加密，但未装根证书的设备仍会警告；对外服务需换成公共 CA 签发的证书（见上一节）
 - **无 CORS 白名单与限流**：当前只在本机 / 局域网演示，未做接口级频率限制
 - **支付是模拟渠道**：不接微信/支付宝，扣款不产生真实资金流；退款、对账、异步回调均未实现
 - 完工与结算跨三张表（订单状态、支付、流水），未加 `@Transactional`；靠条件更新 + 唯一索引 + 补偿扫描保证最终一致，而不是强事务
