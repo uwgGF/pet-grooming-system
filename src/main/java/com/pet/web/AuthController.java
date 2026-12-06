@@ -1,0 +1,139 @@
+package com.pet.web;
+
+import com.pet.datastore.DataStore;
+import com.pet.entity.Technician;
+import com.pet.entity.User;
+import com.pet.service.UserService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 登录、注册、个人资料、修改密码
+ */
+@RestController
+@RequestMapping("/api")
+public class AuthController {
+
+    private final UserService userService;
+    private final DataStore dataStore;
+    private final AdminGuard adminGuard;
+
+    public AuthController(UserService userService, DataStore dataStore, AdminGuard adminGuard) {
+        this.userService = userService;
+        this.dataStore = dataStore;
+        this.adminGuard = adminGuard;
+    }
+
+    /** 登录请求体，账号与密码为空时由 Bean Validation 直接拦下 */
+    public record LoginRequest(
+            @NotBlank(message = "请输入账号") String username,
+            @NotBlank(message = "请输入密码") String password) {
+    }
+
+    @PostMapping("/login")
+    public Map<String, Object> login(@Valid @RequestBody LoginRequest request) {
+        User user = userService.login(request.username(), request.password());
+        if (user == null) {
+            throw ApiException.unauthorized("登录失败");
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("userId", user.getUserId());
+        result.put("username", user.getUsername());
+        result.put("realName", user.getRealName());
+        result.put("role", user.getRole());
+        result.put("roleName", UserService.getRoleName(user.getRole()));
+        // 技师登录额外返回 techId，前端据此加载待接单列表
+        if ("TECHNICIAN".equals(user.getRole())) {
+            Technician tech = dataStore.getTechnicianByUserId(user.getUserId());
+            if (tech != null) {
+                result.put("techId", tech.getTechId());
+            }
+        }
+        return result;
+    }
+
+    @PostMapping("/register")
+    public Map<String, Object> register(@RequestBody Map<String, Object> payload) {
+        Body body = Body.of(payload);
+        // 公开注册只能是宠主，技师与管理员由后台创建
+        User user = userService.register(body.str("username"), body.str("password"),
+                body.str("realName"), body.str("phone"), "OWNER");
+        if (user == null) {
+            throw ApiException.badRequest("注册失败");
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("userId", user.getUserId());
+        return result;
+    }
+
+    @GetMapping("/profile")
+    public Map<String, Object> profile(@RequestParam(required = false) Integer userId) {
+        if (userId == null) {
+            throw ApiException.badRequest("缺少userId");
+        }
+        User user = dataStore.getUserById(userId);
+        if (user == null) {
+            throw ApiException.notFound("用户不存在");
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("userId", user.getUserId());
+        result.put("username", user.getUsername());
+        result.put("realName", user.getRealName());
+        result.put("phone", user.getPhone());
+        result.put("role", user.getRole());
+        result.put("roleName", UserService.getRoleName(user.getRole()));
+        result.put("status", user.getStatus());
+        return result;
+    }
+
+    @PostMapping("/changepassword")
+    public Map<String, Object> changePassword(@RequestBody Map<String, Object> payload) {
+        Body body = Body.of(payload);
+        String action = body.str("action", "change");
+        String newPassword = body.str("newPassword");
+        if (newPassword == null || newPassword.isBlank()) {
+            throw ApiException.badRequest("新密码不能为空");
+        }
+
+        if ("adminReset".equals(action)) {
+            adminGuard.ensureAdmin(body.integer("adminUserId"));
+            Integer targetUserId = body.integer("targetUserId");
+            if (targetUserId == null) {
+                throw ApiException.badRequest("缺少必要参数");
+            }
+            User target = dataStore.getUserById(targetUserId);
+            if (target == null) {
+                throw ApiException.notFound("目标用户不存在");
+            }
+            target.setPassword(newPassword.trim());
+            dataStore.updateUser(target);
+        } else {
+            Integer userId = body.integer("userId");
+            String oldPassword = body.str("oldPassword");
+            if (userId == null || oldPassword == null) {
+                throw ApiException.badRequest("缺少必要参数");
+            }
+            User user = dataStore.getUserById(userId);
+            if (user == null) {
+                throw ApiException.notFound("用户不存在");
+            }
+            if (!user.getPassword().equals(oldPassword)) {
+                throw ApiException.badRequest("原密码输入错误");
+            }
+            user.setPassword(newPassword.trim());
+            dataStore.updateUser(user);
+        }
+        return Map.of("success", true);
+    }
+}

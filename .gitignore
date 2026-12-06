@@ -1,6 +1,7 @@
 # 编译产物
+target/
 out/
-_build_test/
+build/
 *.class
 
 # IDE
@@ -9,8 +10,12 @@ _build_test/
 *.ipr
 *.iws
 .vscode/
+.settings/
+.classpath
+.project
 
-# 数据库连接配置（含本机密码，不纳入版本控制）
+# 本地数据库连接配置（含密码，不纳入版本控制）
+application-local.yml
 config/db.properties
 
 # 数据库运行时日志

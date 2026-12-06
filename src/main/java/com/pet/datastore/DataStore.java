@@ -1,0 +1,407 @@
+package com.pet.datastore;
+
+import com.pet.entity.AppointOrder;
+import com.pet.entity.ServiceItem;
+import com.pet.entity.ServiceLog;
+import com.pet.entity.ServiceType;
+import com.pet.entity.Technician;
+import com.pet.entity.User;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Repository;
+
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 数据访问层
+ *
+ * 由 Spring 注入 JdbcTemplate，连接来自 HikariCP 连接池，方法内不再手动开闭 Connection。
+ * 六个实体各自的 RowMapper 是静态常量，查询语句与列映射集中在此，service 层不感知 SQL。
+ * 插入语句统一走 insert() 助手，通过 KeyHolder 回填 AUTO_INCREMENT 主键。
+ */
+@Repository
+public class DataStore {
+
+    private final JdbcTemplate jdbc;
+
+    public DataStore(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    // ==================== 行映射 ====================
+
+    private static final RowMapper<User> USER_MAPPER = (rs, i) -> new User(
+            rs.getInt("user_id"),
+            rs.getString("username"),
+            rs.getString("password"),
+            rs.getString("real_name"),
+            rs.getString("phone"),
+            rs.getString("role"),
+            rs.getString("status"));
+
+    private static final RowMapper<ServiceType> TYPE_MAPPER = (rs, i) -> new ServiceType(
+            rs.getInt("type_id"),
+            rs.getString("type_name"),
+            rs.getString("description"));
+
+    private static final RowMapper<ServiceItem> ITEM_MAPPER = (rs, i) -> new ServiceItem(
+            rs.getInt("item_id"),
+            rs.getInt("type_id"),
+            rs.getString("item_name"),
+            rs.getDouble("price"),
+            rs.getInt("duration"),
+            rs.getBoolean("on_sale"));
+
+    private static final RowMapper<Technician> TECH_MAPPER = (rs, i) -> new Technician(
+            rs.getInt("tech_id"),
+            rs.getInt("user_id"),
+            rs.getString("skills"),
+            rs.getString("work_status"));
+
+    private static final RowMapper<AppointOrder> ORDER_MAPPER = (rs, i) -> new AppointOrder(
+            rs.getInt("order_id"),
+            rs.getInt("user_id"),
+            rs.getInt("tech_id"),
+            rs.getInt("item_id"),
+            rs.getString("appoint_date"),
+            rs.getString("time_slot"),
+            rs.getString("order_status"));
+
+    private static final RowMapper<ServiceLog> LOG_MAPPER = (rs, i) -> new ServiceLog(
+            rs.getInt("log_id"),
+            rs.getInt("order_id"),
+            rs.getString("finish_time"),
+            rs.getDouble("total_price"));
+
+    // ==================== 内部助手 ====================
+
+    /** 执行插入并返回自增主键 */
+    private int insert(String sql, Object... args) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            for (int i = 0; i < args.length; i++) {
+                ps.setObject(i + 1, args[i]);
+            }
+            return ps;
+        }, keyHolder);
+        Number key = keyHolder.getKey();
+        return key == null ? 0 : key.intValue();
+    }
+
+    private <T> T one(String sql, RowMapper<T> mapper, Object... args) {
+        List<T> list = jdbc.query(sql, mapper, args);
+        return list.isEmpty() ? null : list.get(0);
+    }
+
+    // ==================== User ====================
+
+    public void addUser(User user) {
+        int id = insert("INSERT INTO users (username, password, real_name, phone, role, status) "
+                        + "VALUES (?, ?, ?, ?, ?, ?)",
+                user.getUsername(), user.getPassword(), user.getRealName(),
+                user.getPhone(), user.getRole(), user.getStatus());
+        user.setUserId(id);
+    }
+
+    public User getUserById(int userId) {
+        return one("SELECT * FROM users WHERE user_id = ?", USER_MAPPER, userId);
+    }
+
+    public User getUserByUsername(String username) {
+        return one("SELECT * FROM users WHERE username = ?", USER_MAPPER, username);
+    }
+
+    public List<User> getAllUsers() {
+        return jdbc.query("SELECT * FROM users ORDER BY user_id", USER_MAPPER);
+    }
+
+    public List<User> getUsersByRole(String role) {
+        return jdbc.query("SELECT * FROM users WHERE role = ? ORDER BY user_id", USER_MAPPER, role);
+    }
+
+    public void updateUser(User user) {
+        jdbc.update("UPDATE users SET username = ?, password = ?, real_name = ?, phone = ?, "
+                        + "role = ?, status = ? WHERE user_id = ?",
+                user.getUsername(), user.getPassword(), user.getRealName(),
+                user.getPhone(), user.getRole(), user.getStatus(), user.getUserId());
+    }
+
+    public void deleteUser(int userId) {
+        jdbc.update("DELETE FROM users WHERE user_id = ?", userId);
+    }
+
+    // ==================== ServiceType ====================
+
+    public void addServiceType(ServiceType type) {
+        int id = insert("INSERT INTO service_type (type_name, description) VALUES (?, ?)",
+                type.getTypeName(), type.getTypeDesc());
+        type.setTypeId(id);
+    }
+
+    public ServiceType getServiceTypeById(int typeId) {
+        return one("SELECT * FROM service_type WHERE type_id = ?", TYPE_MAPPER, typeId);
+    }
+
+    public List<ServiceType> getAllServiceTypes() {
+        return jdbc.query("SELECT * FROM service_type ORDER BY type_id", TYPE_MAPPER);
+    }
+
+    public void updateServiceType(ServiceType type) {
+        jdbc.update("UPDATE service_type SET type_name = ?, description = ? WHERE type_id = ?",
+                type.getTypeName(), type.getTypeDesc(), type.getTypeId());
+    }
+
+    public void deleteServiceType(int typeId) {
+        jdbc.update("DELETE FROM service_type WHERE type_id = ?", typeId);
+    }
+
+    // ==================== ServiceItem ====================
+
+    public void addServiceItem(ServiceItem item) {
+        int id = insert("INSERT INTO service_item (type_id, item_name, price, duration, on_sale) "
+                        + "VALUES (?, ?, ?, ?, ?)",
+                item.getTypeId(), item.getItemName(), item.getPrice(),
+                item.getServiceTime(), item.isOnSale());
+        item.setItemId(id);
+    }
+
+    public ServiceItem getServiceItemById(int itemId) {
+        return one("SELECT * FROM service_item WHERE item_id = ?", ITEM_MAPPER, itemId);
+    }
+
+    public List<ServiceItem> getAllServiceItems() {
+        return jdbc.query("SELECT * FROM service_item ORDER BY item_id", ITEM_MAPPER);
+    }
+
+    public List<ServiceItem> getServiceItemsByTypeId(int typeId) {
+        return jdbc.query("SELECT * FROM service_item WHERE type_id = ? ORDER BY item_id",
+                ITEM_MAPPER, typeId);
+    }
+
+    public List<ServiceItem> getOnSaleItems() {
+        return jdbc.query("SELECT * FROM service_item WHERE on_sale = 1 ORDER BY item_id", ITEM_MAPPER);
+    }
+
+    public List<ServiceItem> getOnSaleItemsByTypeId(int typeId) {
+        return jdbc.query("SELECT * FROM service_item WHERE type_id = ? AND on_sale = 1 ORDER BY item_id",
+                ITEM_MAPPER, typeId);
+    }
+
+    public void updateServiceItem(ServiceItem item) {
+        jdbc.update("UPDATE service_item SET type_id = ?, item_name = ?, price = ?, "
+                        + "duration = ?, on_sale = ? WHERE item_id = ?",
+                item.getTypeId(), item.getItemName(), item.getPrice(),
+                item.getServiceTime(), item.isOnSale(), item.getItemId());
+    }
+
+    public void deleteServiceItem(int itemId) {
+        jdbc.update("DELETE FROM service_item WHERE item_id = ?", itemId);
+    }
+
+    // ==================== Technician ====================
+
+    public void addTechnician(Technician technician) {
+        int id = insert("INSERT INTO technician (user_id, skills, work_status) VALUES (?, ?, ?)",
+                technician.getUserId(), technician.getGoodAt(), technician.getWorkStatus());
+        technician.setTechId(id);
+    }
+
+    public Technician getTechnicianById(int techId) {
+        return one("SELECT * FROM technician WHERE tech_id = ?", TECH_MAPPER, techId);
+    }
+
+    public Technician getTechnicianByUserId(int userId) {
+        return one("SELECT * FROM technician WHERE user_id = ?", TECH_MAPPER, userId);
+    }
+
+    public List<Technician> getAllTechnicians() {
+        return jdbc.query("SELECT * FROM technician ORDER BY tech_id", TECH_MAPPER);
+    }
+
+    public List<Technician> getOnDutyTechnicians() {
+        return jdbc.query("SELECT * FROM technician WHERE work_status = 'ON_DUTY' ORDER BY tech_id",
+                TECH_MAPPER);
+    }
+
+    public void updateTechnician(Technician technician) {
+        jdbc.update("UPDATE technician SET user_id = ?, skills = ?, work_status = ? WHERE tech_id = ?",
+                technician.getUserId(), technician.getGoodAt(),
+                technician.getWorkStatus(), technician.getTechId());
+    }
+
+    public void deleteTechnician(int techId) {
+        jdbc.update("DELETE FROM technician WHERE tech_id = ?", techId);
+    }
+
+    // ==================== AppointOrder ====================
+
+    public void addAppointOrder(AppointOrder order) {
+        int id = insert("INSERT INTO appoint_order (user_id, tech_id, item_id, appoint_date, "
+                        + "time_slot, order_status) VALUES (?, ?, ?, ?, ?, ?)",
+                order.getUserId(), order.getTechId(), order.getItemId(),
+                order.getAppointDate(), order.getTimeSlot(), order.getOrderStatus());
+        order.setOrderId(id);
+    }
+
+    public AppointOrder getAppointOrderById(int orderId) {
+        return one("SELECT * FROM appoint_order WHERE order_id = ?", ORDER_MAPPER, orderId);
+    }
+
+    public List<AppointOrder> getAllAppointOrders() {
+        return jdbc.query("SELECT * FROM appoint_order ORDER BY order_id DESC", ORDER_MAPPER);
+    }
+
+    public List<AppointOrder> getOrdersByUserId(int userId) {
+        return jdbc.query("SELECT * FROM appoint_order WHERE user_id = ? ORDER BY order_id DESC",
+                ORDER_MAPPER, userId);
+    }
+
+    public List<AppointOrder> getOrdersByTechId(int techId) {
+        return jdbc.query("SELECT * FROM appoint_order WHERE tech_id = ? ORDER BY order_id DESC",
+                ORDER_MAPPER, techId);
+    }
+
+    public List<AppointOrder> getOrdersByStatus(String status) {
+        return jdbc.query("SELECT * FROM appoint_order WHERE order_status = ? ORDER BY order_id DESC",
+                ORDER_MAPPER, status);
+    }
+
+    public List<AppointOrder> getOrdersByUserIdAndStatus(int userId, String status) {
+        return jdbc.query("SELECT * FROM appoint_order WHERE user_id = ? AND order_status = ? "
+                + "ORDER BY order_id DESC", ORDER_MAPPER, userId, status);
+    }
+
+    public List<AppointOrder> getOrdersByTechIdAndStatus(int techId, String status) {
+        return jdbc.query("SELECT * FROM appoint_order WHERE tech_id = ? AND order_status = ? "
+                + "ORDER BY order_id DESC", ORDER_MAPPER, techId, status);
+    }
+
+    /**
+     * 检查同一技师同一日期时段是否已有预约（排除已取消订单）
+     * 命中 idx_tech_date_slot 复合索引，LIMIT 1 命中即返回，不做全表扫描
+     */
+    public boolean hasTimeConflict(int techId, String appointDate, String timeSlot) {
+        List<Integer> hit = jdbc.query(
+                "SELECT 1 FROM appoint_order "
+                        + "WHERE tech_id = ? AND appoint_date = ? AND time_slot = ? "
+                        + "AND order_status <> 'CANCELLED' LIMIT 1",
+                (rs, rowNum) -> 1, techId, appointDate, timeSlot);
+        return !hit.isEmpty();
+    }
+
+    public void updateAppointOrder(AppointOrder order) {
+        jdbc.update("UPDATE appoint_order SET user_id = ?, tech_id = ?, item_id = ?, "
+                        + "appoint_date = ?, time_slot = ?, order_status = ? WHERE order_id = ?",
+                order.getUserId(), order.getTechId(), order.getItemId(),
+                order.getAppointDate(), order.getTimeSlot(),
+                order.getOrderStatus(), order.getOrderId());
+    }
+
+    public void deleteAppointOrder(int orderId) {
+        jdbc.update("DELETE FROM appoint_order WHERE order_id = ?", orderId);
+    }
+
+    // ==================== ServiceLog ====================
+
+    public void addServiceLog(ServiceLog log) {
+        int id = insert("INSERT INTO service_log (order_id, finish_time, total_price) VALUES (?, ?, ?)",
+                log.getOrderId(), log.getFinishTime(), log.getTotalPrice());
+        log.setLogId(id);
+    }
+
+    public ServiceLog getServiceLogById(int logId) {
+        return one("SELECT * FROM service_log WHERE log_id = ?", LOG_MAPPER, logId);
+    }
+
+    public List<ServiceLog> getAllServiceLogs() {
+        return jdbc.query("SELECT * FROM service_log ORDER BY log_id DESC", LOG_MAPPER);
+    }
+
+    public List<ServiceLog> getLogsByOrderId(int orderId) {
+        return jdbc.query("SELECT * FROM service_log WHERE order_id = ? ORDER BY log_id DESC",
+                LOG_MAPPER, orderId);
+    }
+
+    // ==================== 聚合统计（交由数据库计算） ====================
+
+    private int count(String sql) {
+        Integer n = jdbc.queryForObject(sql, Integer.class);
+        return n == null ? 0 : n;
+    }
+
+    public int countTotalOrders() {
+        return count("SELECT COUNT(*) FROM appoint_order");
+    }
+
+    public int countCompletedOrders() {
+        return count("SELECT COUNT(*) FROM appoint_order WHERE order_status = 'COMPLETED'");
+    }
+
+    public int countCancelledOrders() {
+        return count("SELECT COUNT(*) FROM appoint_order WHERE order_status = 'CANCELLED'");
+    }
+
+    public int countInServiceOrders() {
+        return count("SELECT COUNT(*) FROM appoint_order WHERE order_status = 'IN_SERVICE'");
+    }
+
+    public int countPendingOrders() {
+        return count("SELECT COUNT(*) FROM appoint_order WHERE order_status = 'PENDING'");
+    }
+
+    /** 各洗护项目预约热度（GROUP BY 项目，排除已取消订单） */
+    public Map<Integer, Integer> getItemPopularity() {
+        return jdbc.query("SELECT item_id, COUNT(*) AS cnt FROM appoint_order "
+                + "WHERE order_status <> 'CANCELLED' GROUP BY item_id ORDER BY cnt DESC", rs -> {
+            Map<Integer, Integer> map = new LinkedHashMap<>();
+            while (rs.next()) {
+                map.put(rs.getInt("item_id"), rs.getInt("cnt"));
+            }
+            return map;
+        });
+    }
+
+    /** 技师当月服务单量（仅统计已完成订单） */
+    public Map<Integer, Integer> getTechMonthlyStats() {
+        return jdbc.query("SELECT tech_id, COUNT(*) AS cnt FROM appoint_order "
+                + "WHERE order_status = 'COMPLETED' "
+                + "  AND DATE_FORMAT(create_time, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m') "
+                + "GROUP BY tech_id ORDER BY cnt DESC", rs -> {
+            Map<Integer, Integer> map = new LinkedHashMap<>();
+            while (rs.next()) {
+                map.put(rs.getInt("tech_id"), rs.getInt("cnt"));
+            }
+            return map;
+        });
+    }
+
+    /** 总营收（服务流水金额合计） */
+    public double getTotalRevenue() {
+        Double total = jdbc.queryForObject("SELECT COALESCE(SUM(total_price), 0) FROM service_log",
+                Double.class);
+        return total == null ? 0 : total;
+    }
+
+    /** 按洗护分类统计营收：流水 → 订单 → 项目 → 分类，四表关联后分组求和 */
+    public Map<String, Double> getRevenueByType() {
+        return jdbc.query("SELECT t.type_name AS type_name, COALESCE(SUM(l.total_price), 0) AS revenue "
+                + "FROM service_log l "
+                + "JOIN appoint_order o ON o.order_id = l.order_id "
+                + "JOIN service_item i  ON i.item_id = o.item_id "
+                + "JOIN service_type t  ON t.type_id = i.type_id "
+                + "GROUP BY t.type_name ORDER BY revenue DESC", rs -> {
+            Map<String, Double> map = new LinkedHashMap<>();
+            while (rs.next()) {
+                map.put(rs.getString("type_name"), rs.getDouble("revenue"));
+            }
+            return map;
+        });
+    }
+}

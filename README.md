@@ -1,50 +1,38 @@
-# 线上宠物洗护预约服务系统
+# 线上宠物洗护预约服务系统 · Spring Boot 版
 
 面向宠物洗护门店的预约管理系统，覆盖宠主下单、技师接单、管理员经营分析三类角色。
-后端使用 **Java 17 + MySQL 8.0**，REST 接口层基于 JDK 内置的
-`com.sun.net.httpserver.HttpServer` 手写路由分发、参数校验与角色鉴权；
-前端为原生 HTML / CSS / JavaScript 单页，无 CDN 引用。
 
-课程设计作品，独立完成全部设计、编码与联调。
+这是同一项目的 **Spring Boot 实现分支**。业务规则、数据库结构、REST 接口契约、前端页面
+与 `main` 分支（手写 `HttpServer` 版）完全一致，替换的只有 Web 层与数据访问的接线方式。
 
-**管理员 · 经营统计**（数据由 MySQL 聚合查询直接返回）
+- `main` 分支：Java 17 + JDK 内置 `HttpServer`，手写路由分发与 JSON 解析，零框架
+- `springboot` 分支：Spring Boot 3.3 + Spring MVC + JdbcTemplate + HikariCP
+
+同一套 `service` 与 `entity` 代码在两个分支里都能跑，接口返回的 JSON 一字不差，
+这正是分层设计的意义所在：换 Web 框架不触碰业务。
 
 ![管理员统计](docs/admin-stats.png)
 
-**管理员 · 订单管理**
-
-![订单管理](docs/orders.png)
-
-**宠主 · 洗护项目与预约**
-
-![宠主预约](docs/booking.png)
-
 ---
 
-## 功能概览
+## 两个分支的对应关系
 
-**宠主端**
-- 注册 / 登录、查看个人资料、修改密码
-- 浏览洗护分类与项目、按项目筛选可预约技师
-- 选择时段下单、查看订单状态、取消未开始的订单
+| 职责 | main（手写版） | 本分支（Spring Boot） |
+|---|---|---|
+| HTTP 服务 | `com.sun.net.httpserver.HttpServer` | 内嵌 Tomcat（starter-web） |
+| 路由 | 14 个 `HttpHandler` + `createContext` | `@RestController` + `@GetMapping/@PostMapping` |
+| 请求解析 | 手写 `parseJson` 拆分字符串 | Jackson 反序列化为 `Map` / record |
+| 响应拼装 | 手写 `mapToJson` / `listToJson` | 返回对象，序列化交给 Jackson |
+| 参数校验 | 每个处理器里手写 `if (x == null)` | `@Valid` + Bean Validation，失败统一 400 |
+| 错误处理 | 每个分支 `sendJson(400, ...)` | 抛 `ApiException`，`@RestControllerAdvice` 统一转响应 |
+| 数据库连接 | `DriverManager` 每次新建连接 | HikariCP 连接池 |
+| 数据访问 | 手写 `PreparedStatement` + `ResultSet` | `JdbcTemplate` + `RowMapper` |
+| 建表 | `JdbcUtils.initSchema()` 手动执行 DDL | `schema.sql` 由 Spring 启动时自动执行 |
+| 页面托管 | 自己读文件写回响应流 | 放到 `static/`，Spring 自动映射 |
+| 启动方式 | `java -cp ... WebMain` | `mvnw spring-boot:run` / `java -jar` |
 
-**技师端**
-- 查看分配给自己的订单，接单 / 开始服务 / 完成服务
-
-**管理员端**
-- 用户、分类、项目、技师四类基础数据维护
-- 全量订单查询与状态干预
-- 经营统计：系统总览、项目热度、技师接单量、分类营收
-
-### 订单状态机
-
-```
-待接单 ──接单──> 服务中 ──完成──> 已完成 ──> 生成服务流水
-   │                │
-   └──取消──────────┴──> 已取消
-```
-
-下单时校验同技师时段冲突，超时未接单自动取消；订单完成即写入服务流水表，供统计模块聚合。
+**没变的**：`entity` 六个实体、`service` 五个类的业务逻辑（状态机、时段冲突、超时自动取消、
+统计聚合口径）、MySQL 六张表与索引、`index.html` 全部前端代码。
 
 ---
 
@@ -52,43 +40,39 @@
 
 | 层面 | 选型 |
 |---|---|
-| 语言 | Java 17 |
-| HTTP 服务 | `com.sun.net.httpserver.HttpServer`（JDK 内置，无 Web 框架） |
+| 语言 | Java 17（运行于 JDK 17+，本地实测 JDK 19） |
+| 框架 | Spring Boot 3.3.5 |
+| Web | Spring MVC + 内嵌 Tomcat 10 |
+| 数据访问 | JdbcTemplate + HikariCP 连接池 |
 | 数据库 | MySQL 8.0 / InnoDB / utf8mb4 |
-| 数据访问 | JDBC + `PreparedStatement` 参数化查询，自增主键回填 |
-| 前端 | 原生 HTML / CSS / JavaScript，单页实现 |
-| 构建 | `javac` 直接编译，无 Maven / Gradle |
-| 第三方依赖 | `mysql-connector-j 8.4.0`（已随仓库 `lib/` 提供） |
+| 参数校验 | Jakarta Bean Validation（`@Valid` / `@NotBlank`） |
+| 日志 | SLF4J + Logback（Spring Boot 默认） |
+| 构建 | Maven（仓库自带 `mvnw`，无需本机装 Maven） |
+| 前端 | 原生 HTML / CSS / JavaScript，单文件 |
 
 ---
 
 ## 架构
 
-按五层划分，上层只依赖下层：
-
 ```
-view / web        ← 控制台界面 / HTTP 接口层
+@RestController          ← web 层：路由、参数校验、响应拼装
+   ↓ 注入
+service（@Service）      ← 业务规则：状态机、时段冲突、超时取消、统计
+   ↓ 注入
+datastore（@Repository） ← JdbcTemplate + RowMapper，SQL 集中在此
    ↓
-controller        ← 用例编排、输入校验
-   ↓
-service           ← 业务规则（状态机、时段冲突、统计聚合）
-   ↓
-datastore         ← 数据访问层：六类实体的增删改查与统计，全部走 JDBC
-   ↓
-entity            ← 实体模型
+entity                   ← 实体模型
 ```
 
-两个入口共用同一套 `service` 层：`app.Main` 驱动控制台界面（`MainView`），
-`com.pet.web.WebMain` 驱动 Web 服务。业务规则只写一份，界面可替换。
-
-数据访问层对外只暴露静态方法，`service` 不感知 SQL 与连接；更换存储实现时改动收敛在
-`DataStore` 一个类内。
+依赖方向单向向下，由 Spring 容器完成装配。控制器不 `new` 任何服务，
+`DataStore` 也不认识 HTTP —— 两者的边界比手写版更清楚。
 
 ---
 
 ## 数据库设计
 
-六张表，由 `JdbcUtils` 在首次启动时自动创建（幂等，不会覆盖已有数据）：
+六张表，字段与索引与 `main` 分支一致，由 `src/main/resources/schema.sql` 在启动时创建
+（全部 `IF NOT EXISTS`，重复启动不会报错也不会清空数据）：
 
 | 表名 | 说明 | 关键索引 |
 |---|---|---|
@@ -99,17 +83,14 @@ entity            ← 实体模型
 | `appoint_order` | 预约订单 | `idx_tech_date_slot` 复合、`idx_user`、`idx_status` |
 | `service_log` | 服务流水，订单完成时写入 | `idx_order` |
 
-几个实现要点：
+实现要点：
 
 - **时段冲突检测**走 `idx_tech_date_slot (tech_id, appoint_date, time_slot)` 复合索引，
-  `SELECT ... LIMIT 1` 命中即返回，不做全表扫描
-- **统计全部交给数据库计算**：订单计数用 `COUNT`，项目热度与技师单量用 `GROUP BY`，
-  分类营收由 `service_log → appoint_order → service_item → service_type` 四表 JOIN 后
-  分组求和，不在 Java 端遍历集合
-- 所有 SQL 使用 `PreparedStatement` 参数化，杜绝拼接注入
-- 主键由 `AUTO_INCREMENT` 生成，插入后通过 `getGeneratedKeys()` 回填到实体对象
-
-完整建表语句见 [`sql/schema.sql`](sql/schema.sql)。
+  `SELECT 1 ... LIMIT 1` 命中即返回，不做全表扫描
+- **统计全部交给数据库**：计数用 `COUNT`，项目热度与技师单量用 `GROUP BY`，
+  分类营收由 `service_log → appoint_order → service_item → service_type` 四表 JOIN 后分组求和
+- 所有 SQL 参数化，无字符串拼接
+- 主键 `AUTO_INCREMENT`，插入后用 `KeyHolder` 回填到实体
 
 ---
 
@@ -117,64 +98,48 @@ entity            ← 实体模型
 
 需要 JDK 17 及以上，以及本机可用的 MySQL 8.0。
 
-### 1. 配置数据库连接
+### 1. 准备数据库
 
-复制配置文件并填入本机密码：
+程序会自动建库建表（连接串带 `createDatabaseIfNotExist=true`），但连接账号要先有权限。
+用 root 执行：
+
+```sql
+CREATE DATABASE IF NOT EXISTS pet_grooming DEFAULT CHARACTER SET utf8mb4;
+CREATE USER IF NOT EXISTS 'pet_app'@'localhost' IDENTIFIED BY '<removed>';
+GRANT ALL PRIVILEGES ON pet_grooming.* TO 'pet_app'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+改用别的账号密码也没问题，见下一步。
+
+### 2. 配置连接
+
+默认读 `src/main/resources/application.yml` 里的 `pet_app / <removed>`。
+不想改文件就用环境变量或启动参数覆盖：
 
 ```bash
-cp config/db.properties.example config/db.properties
+# 环境变量
+DB_USER=root DB_PASSWORD=你的密码 ./mvnw spring-boot:run
+
+# 或命令行参数
+java -jar target/pet-grooming-system-1.0.0.jar --spring.datasource.password=你的密码
 ```
 
-编辑 `config/db.properties`：
-
-```properties
-db.url=jdbc:mysql://localhost:3306/pet_grooming?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
-db.username=root
-db.password=你的密码
-```
-
-该文件已被 `.gitignore` 排除，不会提交到仓库。
-也可以用 `-Ddb.password=xxx` 启动参数覆盖，优先级高于配置文件。
-
-### 2. 编译
-
-Git Bash / Linux / macOS：
+### 3. 运行
 
 ```bash
-javac -encoding UTF-8 -cp "lib/*" -d out $(find src -name "*.java")
-```
+./mvnw spring-boot:run          # Git Bash / macOS / Linux
+mvnw.cmd spring-boot:run        # Windows cmd / PowerShell
 
-PowerShell：
-
-```powershell
-javac -encoding UTF-8 -cp "lib/*" -d out (Get-ChildItem -Recurse src -Filter *.java).FullName
-```
-
-### 3. 运行 Web 版
-
-Git Bash / Linux / macOS：
-
-```bash
-java -cp "out:lib/*" com.pet.web.WebMain
-```
-
-PowerShell / cmd：
-
-```powershell
-java -cp "out;lib/*" com.pet.web.WebMain
+# 或者先打包再跑
+./mvnw clean package -DskipTests
+java -jar target/pet-grooming-system-1.0.0.jar
 ```
 
 浏览器打开 <http://localhost:8888>
 
-首次启动自动完成三件事：建库建表、写入演示数据（仅当用户表为空）、启动 HTTP 服务。
-已存在的数据不会被覆盖，可反复启动。
-
-### 4. 运行控制台版
-
-```bash
-java -cp "out:lib/*" app.Main      # Git Bash / macOS / Linux
-java -cp "out;lib/*" app.Main      # PowerShell / cmd
-```
+首次启动自动完成：建库建表 → 空库时写入演示数据 → 启动 Tomcat。
+已存在数据不会被覆盖，可反复启动。
 
 ### 演示账号
 
@@ -184,26 +149,19 @@ java -cp "out;lib/*" app.Main      # PowerShell / cmd
 | 宠主 | `user1` | `123456` |
 | 技师 | `tech1` | `123456` |
 
-### 关于课程练习
-
-`src/recharge/`（会员充值系统）使用 SQLite，与主项目的 MySQL 无关。
-如需运行，请自行下载 [`sqlite-jdbc`](https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.42.0.0/sqlite-jdbc-3.42.0.0.jar)
-并放入 `lib/`。其余练习包无外部依赖。
-
 ---
 
 ## 接口一览
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/login` | 登录 |
-| POST | `/api/register` | 注册 |
-| POST | `/api/changepassword` | 修改密码 |
+| POST | `/api/login` | 登录（`@Valid` 校验账号密码非空） |
+| POST | `/api/register` | 注册（仅宠主角色） |
+| POST | `/api/changepassword` | 修改密码 / 管理员重置 |
 | GET | `/api/profile` | 个人资料 |
-| GET | `/api/types` | 洗护分类列表 |
-| GET | `/api/items` | 洗护项目列表 |
-| GET | `/api/technicians` | 技师列表 |
-| GET/POST | `/api/orders` | 订单查询 / 下单 / 状态流转 |
+| GET | `/api/items` | 上架洗护项目 |
+| GET | `/api/technicians` | 在岗技师 |
+| GET/POST | `/api/orders` | 订单查询 / 下单 / 取消 / 接单 / 完工 |
 | GET/POST | `/api/admin/users` | 用户管理 |
 | GET/POST | `/api/admin/types` | 分类管理 |
 | GET/POST | `/api/admin/items` | 项目管理 |
@@ -211,50 +169,64 @@ java -cp "out;lib/*" app.Main      # PowerShell / cmd
 | GET/POST | `/api/admin/orders` | 全量订单管理 |
 | GET | `/api/admin/stats` | 经营统计 |
 
+错误响应统一为 `{"success":false,"error":"说明"}`，配合 400 / 401 / 403 / 404 状态码。
+
 ---
 
 ## 目录结构
 
 ```
-config/
-  db.properties.example     数据库连接模板（复制为 db.properties 后使用）
-lib/
-  mysql-connector-j-8.4.0.jar
-sql/
-  schema.sql                完整建表语句（供阅读或手动执行）
-docs/
-  admin-stats.png           管理员经营统计截图
-  orders.png                订单管理截图
-  booking.png               宠主预约页截图
-src/
-├── app/                    控制台入口 Main
-├── com/pet/                主项目
-│   ├── entity/             实体
-│   ├── datastore/          JdbcUtils（连接与建表）+ DataStore（六类实体 CRUD 与统计）
-│   ├── service/            业务层
-│   ├── controller/         控制台侧用例编排
-│   ├── view/               控制台界面
-│   └── web/                HTTP 接口层 + 前端页面
-├── datastructures/         二叉树、链表、栈、队列等实现与遍历
-├── recharge/               会员充值管理系统（Swing 图形界面，SQLite）
-├── voting/                 在线投票统计
-├── notepad/                简易记事本
-├── filemanager/            文件管理器
-├── diary/                  文本日记读写
-├── practice/               语法与集合练习
-└── com/itheima/case0704/   考勤管理练习
+pom.xml
+mvnw / mvnw.cmd / .mvn/           Maven Wrapper（无需本机装 Maven）
+src/main/java/com/pet/
+├── PetGroomingApplication.java   启动类
+├── DataInitializer.java          空库时写入演示数据
+├── entity/                       六个实体（与 main 分支相同）
+├── service/                      五个业务类（逻辑与 main 分支相同）
+├── datastore/DataStore.java      JdbcTemplate + RowMapper
+├── support/MsgUtils.java         业务提示文案
+└── web/
+    ├── AuthController.java       登录 / 注册 / 资料 / 改密
+    ├── CatalogController.java    项目与技师列表
+    ├── OrderController.java      订单查询与状态流转
+    ├── AdminUserController.java  后台用户管理
+    ├── AdminCatalogController.java 后台分类 / 项目 / 技师
+    ├── AdminOrderController.java 后台订单与经营统计
+    ├── AdminGuard.java           管理员校验
+    ├── OrderViewAssembler.java   订单视图组装
+    ├── GlobalExceptionHandler.java 统一异常处理
+    ├── ApiException.java         业务异常
+    └── Body.java                 请求体取值工具
+src/main/resources/
+├── application.yml               端口、数据源、连接池、日志
+├── schema.sql                    建表语句（启动时执行）
+└── static/index.html             前端单页（与 main 分支同一份）
+docs/                             界面截图
 ```
+
+控制台入口（`app.Main` / `MainView`）与课程练习包（`recharge`、`datastructures`、`diary`、
+`filemanager`、`voting`、`notepad` 等）不在本分支：它们与 Web 无关，且 `recharge` 依赖 SQLite，
+混进 Maven 构建会拖入不必要的依赖。这些都留在 `main` 分支。
+
+---
+
+## 为什么保留两个分支
+
+课程设计里几乎人人都是 Spring Boot。手写版能回答「Servlet 之外，一个 HTTP 服务到底由
+哪些部分拼起来」——路由怎么匹配、JSON 怎么拼、线程模型是什么；框架版能对上招聘要求里的
+关键词。
+
+两套实现共用同一份业务代码，这件事本身比任何形容词都有说服力：**换框架只动最外一层。**
 
 ---
 
 ## 已知限制
 
-- 密码以明文存储，仅用于教学演示，未做哈希与加盐
-- **未使用连接池**：每次数据操作新建连接，`try-with-resources` 关闭，高并发下会耗尽连接数
-- 订单完成时「改状态 + 写流水」是两次独立调用，未纳入同一事务，极端情况下可能状态已改而流水缺失
-- 会话状态保存在服务端内存，重启后需重新登录
-- 列表接口全量返回，未做分页与条件筛选下推
-- 后台仅做角色判断，未引入 RBAC 权限模型
-- 前端为单文件内联实现，未做工程化拆分
-
-这些是刻意保留的简化，便于把重心放在分层设计与业务规则上。
+- 密码明文存储，仅用于教学演示，未做哈希加盐
+- 登录态由前端持有 `userId`，每次请求带上；未引入 Session / JWT，也未做接口级鉴权拦截器
+  （管理员校验集中调用 `AdminGuard` 而不是拦截器，因为 POST 的 `adminUserId` 在请求体里，
+  拦截器读 body 会污染输入流）
+- 订单完成时「改状态 + 写流水」是两次独立操作，未加 `@Transactional`，极端情况下可能状态已改而流水缺失
+- 列表接口全量返回，未做分页
+- 后台仅做角色判断，未引入 RBAC
+- `service` 层沿用控制台版的文案与 `System.out` 提示，Web 端以返回值判断成败
