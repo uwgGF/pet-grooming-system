@@ -1,6 +1,6 @@
 # 线上宠物洗护预约服务系统 · Spring Boot 版
 
-面向宠物洗护门店的预约管理系统，覆盖宠主下单、技师接单、管理员经营分析三类角色。
+面向宠物洗护门店的预约管理系统，覆盖宠主下单、系统自动派单、管理员经营分析三类角色。
 
 这是同一项目的 **Spring Boot 实现分支**。业务规则、数据库结构、REST 接口契约、前端页面
 与 `main` 分支（手写 `HttpServer` 版）完全一致，替换的只有 Web 层与数据访问的接线方式。
@@ -31,8 +31,9 @@
 | 页面托管 | 自己读文件写回响应流 | 放到 `static/`，Spring 自动映射 |
 | 启动方式 | `java -cp ... WebMain` | `mvnw spring-boot:run` / `java -jar` |
 
-**没变的**：`entity` 六个实体、`service` 五个类的业务逻辑（状态机、时段冲突、超时自动取消、
-统计聚合口径）、MySQL 六张表与索引、`index.html` 全部前端代码。
+**与 `main` 的关系**：分层结构、SQL 口径、前端页面骨架一致，但本分支在此之上继续演进，
+多了三块 `main` 没有的能力——订单自动流转与模拟支付、token 会话鉴权、密码安全（BCrypt + 复杂度）。
+`main` 已冻结为手写实现存档，不回头同步这些改造。
 
 ---
 
@@ -71,8 +72,9 @@ entity                   ← 实体模型
 
 ## 数据库设计
 
-八张表，字段与索引与 `main` 分支一致，由 `src/main/resources/schema.sql` 在启动时创建
-（全部 `IF NOT EXISTS`，重复启动不会报错也不会清空数据）：
+九张表，字段与索引与 `main` 分支基本一致，由 `src/main/resources/schema.sql` 在启动时创建
+（全部 `IF NOT EXISTS`，重复启动不会报错也不会清空数据；从旧版本升级需执行
+`sql/migration-v5-auto-dispatch.sql`）：
 
 | 表名 | 说明 | 关键索引 |
 |---|---|---|
@@ -80,8 +82,9 @@ entity                   ← 实体模型
 | `service_type` | 洗护分类 | — |
 | `service_item` | 洗护项目，`on_sale` 控制上架 | `idx_type`、`idx_on_sale` |
 | `technician` | 技师档案，与用户一对一 | `uk_user` 唯一 |
-| `appoint_order` | 预约订单 | `idx_tech_date_slot` 复合、`idx_user`、`idx_status` |
-| `service_log` | 服务流水，订单完成时写入 | `idx_order` |
+| `appoint_order` | 预约订单（含支付字段） | `uk_active_slot` 唯一、`idx_tech_date_slot`、`idx_status`、`idx_pay_status` |
+| `payment` | 支付记录，一单一笔 | `uk_pay_order` 唯一 |
+| `service_log` | 服务流水，订单完成时写入 | `uk_log_order` 唯一 |
 | `captcha` | 图形验证码，2 分钟过期、一次性消费 | `idx_captcha_expire` |
 | `session_token` | 登录会话，48 位 token、2 小时过期 | `idx_token_user` / `idx_token_expire` |
 
@@ -187,7 +190,7 @@ java -jar target/pet-grooming-system-1.0.0.jar
 | GET | `/api/profile` | 当前登录人资料（不再接受 userId 参数） |
 | GET | `/api/items` | 上架洗护项目 |
 | GET | `/api/technicians` | 在岗技师 |
-| GET/POST | `/api/orders` | 订单查询 / 下单 / 取消 / 接单 / 完工 |
+| GET/POST | `/api/orders` | 订单查询 / 下单（自动派单）/ 取消 / 开始服务 / 完工并结算 |
 | GET/POST | `/api/admin/users` | 用户管理 |
 | GET/POST | `/api/admin/types` | 分类管理 |
 | GET/POST | `/api/admin/items` | 项目管理 |
@@ -313,11 +316,52 @@ docs/                             界面截图
 
 ---
 
+## 订单自动流转与模拟支付
+
+宠主提交预约后不需要技师手动点「接单」：系统立即派单，之后按预约时间自动开工、
+自动完工、自动扣款并写入流水。
+
+```
+CONFIRMED ──到开始时间──▶ IN_SERVICE ──到结束时间──▶ COMPLETED（自动结算）
+    │                          │
+    └──开始前取消──▶ CANCELLED  └──技师提前完工──▶ COMPLETED（提前结算）
+```
+
+| 时机 | 动作 | 实现位置 |
+|---|---|---|
+| 提交预约 | 校验通过后直接以 `CONFIRMED` 落库（下单即派单） | `AppointOrderService#book` |
+| 到开始时间 | `CONFIRMED → IN_SERVICE` | `autoAdvanceOrders`（每 20 秒） |
+| 到结束时间 | `IN_SERVICE → COMPLETED`，同时扣款、写流水 | 同上 |
+| 技师提前完工 | `IN_SERVICE → COMPLETED`，立即结算 | `completeOrder` |
+| 完工但未支付 | 补偿扫描重试结算 | `retryUnpaidCompleted` |
+| 历史 `PENDING` 单 | 未到期自动接单，已过时段关闭 | `autoAdvanceOrders` |
+
+**同一技师同一时段只能有一单。** `appoint_order.active_slot` 是生成列：
+有效状态（`PENDING` / `CONFIRMED` / `IN_SERVICE`）时拼成 `技师|日期|时段`，其余为 `NULL`
+（`NULL` 不参与唯一性）。并发下单时由 `uk_active_slot` 唯一索引裁决，后到者收到
+「该时段刚被更早提交的预约占用（先到先得）」。这是数据库层的结论，不依赖 Java 端加锁。
+
+**支付是模拟的。** `PaymentService#charge` 生成 `MOCK` 开头的交易号并落 `payment` 表，
+订单上同时记 `payment_status` / `pay_amount` / `pay_method` / `pay_time`。
+接入真实渠道时只改这一个类：下单返回支付链接、回调校验签名后再调 `markPaid`，
+订单与流水结构不用动。
+
+**结算幂等。** 三处兜底，缺一处就可能重复扣款或重复记流水：
+
+1. `UPDATE ... WHERE order_status='IN_SERVICE'` 的受影响行数，只有抢到状态迁移的那次才继续
+2. `payment.order_id` 唯一索引，同一订单只能有一条支付记录
+3. `service_log.order_id` 唯一索引，同一订单只能入账一次
+
+---
+
 ## 已知限制
 
 - **无 HTTPS**：本机 `http://localhost` 演示，传输层未加密；上线需配证书
 - **无 CORS 白名单与限流**：当前只在本机 / 局域网演示，未做接口级频率限制
-- 订单完成时「改状态 + 写流水」是两次独立操作，未加 `@Transactional`，极端情况下可能状态已改而流水缺失
+- **支付是模拟渠道**：不接微信/支付宝，扣款不产生真实资金流；退款、对账、异步回调均未实现
+- 完工与结算跨三张表（订单状态、支付、流水），未加 `@Transactional`；靠条件更新 + 唯一索引 + 补偿扫描保证最终一致，而不是强事务
+- 自动流转由单机定时任务驱动（每 20 秒），多实例部署会重复扫描（不会重复结算，但会重复查询）
+- 「服务是否真的发生」无法自动验证：完工依据的是预约时段结束。若服务在关机期间错过，重启后会被一次性判定完成并扣款；真实门店需要技师确认、到店签到或设备核销来兜底
 - 列表接口全量返回，未做分页
 - 后台仅做角色判断，未引入 RBAC
 - `service` 层沿用控制台版的文案与 `System.out` 提示，Web 端以返回值判断成败

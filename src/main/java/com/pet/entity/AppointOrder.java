@@ -2,7 +2,11 @@ package com.pet.entity;
 
 /**
  * 预约订单实体类
- * 对应内存模拟预约订单表
+ *
+ * 订单状态与支付状态分开：
+ *   order_status   —— 服务进行到哪一步（已接单 / 服务中 / 已完成 / 已取消）
+ *   payment_status —— 钱有没有到账（未支付 / 已支付 / 已退款）
+ * 两者不合并，是因为真实系统里支付是异步的，订单完成时可能还没回调成功。
  */
 public class AppointOrder {
     private int orderId;      // 主键
@@ -11,11 +15,21 @@ public class AppointOrder {
     private int itemId;       // 洗护项目ID
     private String appointDate; // 预约日期
     private String timeSlot;  // 预约时段
-    private String orderStatus; // 订单状态: PENDING/IN_SERVICE/COMPLETED/CANCELLED
+    private String orderStatus; // PENDING(历史)/CONFIRMED/IN_SERVICE/COMPLETED/CANCELLED
+    private String paymentStatus; // UNPAID/PAID/REFUNDED
+    private Double payAmount;   // 实付金额
+    private String payMethod;   // MOCK/WECHAT/ALIPAY
+    private String payTime;     // 支付成功时间
 
     public AppointOrder() {}
 
     public AppointOrder(int orderId, int userId, int techId, int itemId, String appointDate, String timeSlot, String orderStatus) {
+        this(orderId, userId, techId, itemId, appointDate, timeSlot, orderStatus, "UNPAID", null, null, null);
+    }
+
+    public AppointOrder(int orderId, int userId, int techId, int itemId, String appointDate,
+                        String timeSlot, String orderStatus, String paymentStatus,
+                        Double payAmount, String payMethod, String payTime) {
         this.orderId = orderId;
         this.userId = userId;
         this.techId = techId;
@@ -23,6 +37,10 @@ public class AppointOrder {
         this.appointDate = appointDate;
         this.timeSlot = timeSlot;
         this.orderStatus = orderStatus;
+        this.paymentStatus = paymentStatus;
+        this.payAmount = payAmount;
+        this.payMethod = payMethod;
+        this.payTime = payTime;
     }
 
     public int getOrderId() { return orderId; }
@@ -39,6 +57,17 @@ public class AppointOrder {
     public void setTimeSlot(String timeSlot) { this.timeSlot = timeSlot; }
     public String getOrderStatus() { return orderStatus; }
     public void setOrderStatus(String orderStatus) { this.orderStatus = orderStatus; }
+    public String getPaymentStatus() { return paymentStatus; }
+    public void setPaymentStatus(String paymentStatus) { this.paymentStatus = paymentStatus; }
+    public Double getPayAmount() { return payAmount; }
+    public void setPayAmount(Double payAmount) { this.payAmount = payAmount; }
+    public String getPayMethod() { return payMethod; }
+    public void setPayMethod(String payMethod) { this.payMethod = payMethod; }
+    public String getPayTime() { return payTime; }
+    public void setPayTime(String payTime) { this.payTime = payTime; }
+
+    /** 是否已支付，用于列表展示与结算幂等判断 */
+    public boolean isPaid() { return "PAID".equals(paymentStatus); }
 
     @Override
     public String toString() {
@@ -50,6 +79,8 @@ public class AppointOrder {
                 ", appointDate='" + appointDate + '\'' +
                 ", timeSlot='" + timeSlot + '\'' +
                 ", orderStatus='" + orderStatus + '\'' +
+                ", paymentStatus='" + paymentStatus + '\'' +
+                ", payAmount=" + payAmount +
                 '}';
     }
 }

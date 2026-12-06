@@ -2,7 +2,9 @@ package com.pet.web;
 
 import com.pet.datastore.DataStore;
 import com.pet.entity.AppointOrder;
+import com.pet.entity.ServiceItem;
 import com.pet.entity.Technician;
+import com.pet.entity.User;
 import com.pet.service.AppointOrderService;
 import com.pet.support.TokenStore;
 import com.pet.support.Validators;
@@ -44,22 +46,30 @@ public class OrderController {
     @GetMapping
     public List<Map<String, Object>> list(@RequestParam(required = false) String status) {
         TokenStore.Session me = AuthContext.require();
-        orderService.autoUpdateExpiredOrders();
+        orderService.autoAdvanceOrders();
+
+        // status 支持逗号分隔，技师端「待服务」= PENDING,CONFIRMED
+        List<String> wanted = (status == null || status.isBlank())
+                ? List.of()
+                : java.util.Arrays.stream(status.split(","))
+                        .map(String::trim).filter(s -> !s.isEmpty()).toList();
 
         List<AppointOrder> orders;
         if (me.isAdmin()) {
             orders = dataStore.getAllAppointOrders();
-            if (status != null && !status.isBlank()) {
-                String want = status.trim();
-                orders = orders.stream().filter(o -> want.equals(o.getOrderStatus())).toList();
+            if (!wanted.isEmpty()) {
+                orders = orders.stream().filter(o -> wanted.contains(o.getOrderStatus())).toList();
             }
         } else if (me.isTechnician()) {
             int techId = requireTechId(me);
-            orders = (status != null && !status.isBlank())
-                    ? dataStore.getOrdersByTechIdAndStatus(techId, status.trim())
-                    : dataStore.getOrdersByTechId(techId);
+            orders = wanted.isEmpty()
+                    ? dataStore.getOrdersByTechId(techId)
+                    : dataStore.getOrdersByTechIdAndStatuses(techId, wanted);
         } else {
             orders = dataStore.getOrdersByUserId(me.userId());
+            if (!wanted.isEmpty()) {
+                orders = orders.stream().filter(o -> wanted.contains(o.getOrderStatus())).toList();
+            }
         }
         return assembler.toViews(orders);
     }
@@ -73,8 +83,9 @@ public class OrderController {
             return create(body);
         } else if ("cancel".equals(action)) {
             return cancel(body);
-        } else if ("accept".equals(action)) {
-            return accept(body);
+        } else if ("accept".equals(action) || "start".equals(action)) {
+            // 新流程下单即接单，accept 仅保留兼容；两者都表示「技师开始服务」
+            return start(body);
         } else if ("complete".equals(action)) {
             return complete(body);
         }
@@ -109,12 +120,29 @@ public class OrderController {
         if (Validators.isPastDate(date)) {
             throw ApiException.badRequest("不能预约已经过去的日期");
         }
-        // 时段冲突、技师离岗等规则都在 service 层，失败返回 null
-        AppointOrder order = orderService.createOrder(me.userId(), techId, itemId, date, slot);
-        if (order == null) {
-            throw ApiException.badRequest("预约失败，请确认该技师时段未被占用");
+        // 时段冲突、技师离岗、时段已结束等规则都在 service 层，失败会带回具体原因
+        AppointOrderService.BookingResult result =
+                orderService.book(me.userId(), techId, itemId, date, slot);
+        if (!result.ok()) {
+            throw ApiException.badRequest(result.error());
         }
-        return Map.of("success", true, "orderId", order.getOrderId());
+        AppointOrder order = result.order();
+        Technician tech = dataStore.getTechnicianById(order.getTechId());
+        User techUser = tech != null ? dataStore.getUserById(tech.getUserId()) : null;
+        ServiceItem item = dataStore.getServiceItemById(order.getItemId());
+
+        Map<String, Object> view = new java.util.LinkedHashMap<>();
+        view.put("success", true);
+        view.put("orderId", order.getOrderId());
+        view.put("orderStatus", order.getOrderStatus());
+        view.put("statusName", AppointOrderService.getStatusName(order.getOrderStatus()));
+        view.put("techName", techUser != null ? techUser.getRealName() : "未知");
+        view.put("itemName", item != null ? item.getItemName() : "未知");
+        view.put("appointDate", order.getAppointDate());
+        view.put("timeSlot", order.getTimeSlot());
+        // 下单即派单：这里明确告诉前端「已自动分配」，不再让用户等技师接单
+        view.put("autoDispatched", true);
+        return view;
     }
 
     private Map<String, Object> cancel(Body body) {
@@ -134,7 +162,7 @@ public class OrderController {
         return Map.of("success", true);
     }
 
-    private Map<String, Object> accept(Body body) {
+    private Map<String, Object> start(Body body) {
         TokenStore.Session me = AuthContext.require();
         int techId = requireTechId(me);
         Integer orderId = body.integer("orderId");
@@ -142,8 +170,8 @@ public class OrderController {
             throw ApiException.badRequest("缺少参数");
         }
         requireOwnOrderOfTech(techId, orderId);
-        if (!orderService.acceptOrder(techId, orderId)) {
-            throw ApiException.badRequest("当前订单状态不允许接单");
+        if (!orderService.startOrder(techId, orderId)) {
+            throw ApiException.badRequest("当前订单状态不允许开始服务");
         }
         return Map.of("success", true);
     }
@@ -159,7 +187,7 @@ public class OrderController {
         if (!orderService.completeOrder(techId, orderId)) {
             throw ApiException.badRequest("当前订单状态不允许完工");
         }
-        return Map.of("success", true);
+        return Map.of("success", true, "paid", true);
     }
 
     /** 技师身份 → 技师档案 ID，不读前端传的 techId */

@@ -49,19 +49,27 @@ CREATE TABLE IF NOT EXISTS appoint_order (
   item_id      INT         NOT NULL,
   appoint_date DATE        NOT NULL,
   time_slot    VARCHAR(20) NOT NULL,
-  order_status VARCHAR(20) NOT NULL DEFAULT 'PENDING'
-               COMMENT 'PENDING/IN_SERVICE/COMPLETED/CANCELLED',
+  order_status VARCHAR(20) NOT NULL DEFAULT 'CONFIRMED'
+               COMMENT 'PENDING(历史)/CONFIRMED/IN_SERVICE/COMPLETED/CANCELLED',
+  -- 支付状态与订单状态分离：订单「完成」是服务事实，「已支付」是资金事实，
+  -- 真实系统里两者可能不同步（支付异步回调、退款），所以单独存而不复用订单状态。
+  payment_status VARCHAR(20) NOT NULL DEFAULT 'UNPAID'
+               COMMENT 'UNPAID/PAID/REFUNDED',
+  pay_amount   DECIMAL(10,2) DEFAULT NULL COMMENT '实付金额，冻结下单时的项目价',
+  pay_method   VARCHAR(20)  DEFAULT NULL COMMENT 'MOCK 为模拟支付，接入真实渠道后写 WECHAT/ALIPAY',
+  pay_time     DATETIME     DEFAULT NULL COMMENT '支付成功时间',
   create_time  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  -- 有效占位标识：只有 PENDING / IN_SERVICE 参与唯一性，已完成或已取消为 NULL（NULL 不冲突）
+  -- 有效占位标识：CONFIRMED / IN_SERVICE / PENDING 参与唯一性，已完成或已取消为 NULL（NULL 不冲突）
   -- 作用：并发下单时靠数据库拦住「同一技师同一时段两张有效单」，
   --       Java 端的先查后插存在竞态窗口，单靠它挡不住。
   active_slot  VARCHAR(64) GENERATED ALWAYS AS (
-                 CASE WHEN order_status IN ('PENDING','IN_SERVICE')
+                 CASE WHEN order_status IN ('PENDING','CONFIRMED','IN_SERVICE')
                    THEN CONCAT(tech_id, '|', appoint_date, '|', time_slot) END
                ) STORED COMMENT '有效时段占位，用于唯一约束',
   KEY idx_user (user_id),
   KEY idx_tech_date_slot (tech_id, appoint_date, time_slot),
   KEY idx_status (order_status),
+  KEY idx_pay_status (payment_status),
   UNIQUE KEY uk_active_slot (active_slot)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='预约订单表';
 
@@ -70,8 +78,25 @@ CREATE TABLE IF NOT EXISTS service_log (
   order_id    INT           NOT NULL,
   finish_time DATETIME      NOT NULL,
   total_price DECIMAL(10,2) NOT NULL,
-  KEY idx_order (order_id)
+  KEY idx_order (order_id),
+  -- 一张订单只能入账一次：自动结算与后台手动完成可能同时触发，
+  -- 靠唯一索引兜住，避免营收被重复计算。
+  UNIQUE KEY uk_log_order (order_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='服务流水表';
+
+-- 支付记录：模拟支付与真实渠道共用一张表，接入真实支付时只需换掉扣款实现
+CREATE TABLE IF NOT EXISTS payment (
+  pay_id      INT AUTO_INCREMENT PRIMARY KEY,
+  order_id    INT           NOT NULL,
+  amount      DECIMAL(10,2) NOT NULL,
+  method      VARCHAR(20)   NOT NULL DEFAULT 'MOCK' COMMENT 'MOCK/WECHAT/ALIPAY',
+  status      VARCHAR(20)   NOT NULL DEFAULT 'SUCCESS' COMMENT 'SUCCESS/FAILED/REFUNDED',
+  trade_no    VARCHAR(64)   NOT NULL COMMENT '交易号，真实渠道返回的流水号',
+  pay_time    DATETIME      NOT NULL,
+  create_time DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_pay_order (order_id),
+  KEY idx_pay_time (pay_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='支付记录表';
 
 -- 图形验证码：登录 / 注册前置校验
 --   存库而非放内存，有两个原因：

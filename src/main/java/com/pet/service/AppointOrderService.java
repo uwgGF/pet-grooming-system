@@ -1,98 +1,141 @@
 package com.pet.service;
 
 import com.pet.datastore.DataStore;
+import com.pet.support.SlotTime;
 import com.pet.support.Validators;
 import org.springframework.stereotype.Service;
 import com.pet.entity.*;
 import com.pet.support.MsgUtils;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import static com.pet.support.MsgUtils.*;
 
 /**
  * 预约订单核心业务逻辑层
- * 处理预约下单、时段冲突校验、订单状态流转
+ *
+ * 订单状态机（新流程）：
+ *
+ *   CONFIRMED ──到开始时间──▶ IN_SERVICE ──到结束时间──▶ COMPLETED（并自动结算）
+ *       │                          │
+ *       └──开始前取消──▶ CANCELLED  └──提前完工──▶ COMPLETED（提前结算）
+ *
+ *   PENDING 只用于兼容改造前的历史数据，新订单不会再产生；
+ *   定时任务会把未过期的历史 PENDING 自动接单成 CONFIRMED。
+ *
+ * 「下单即接单」：宠主选好技师与时段提交后，系统直接派单，
+ * 不再需要技师手动点接单；同一技师同一时段只能有一张有效单，
+ * 并发时由数据库唯一索引（uk_active_slot）决定谁先占到，后到者收到提示。
  */
 @Service
 public class AppointOrderService {
 
     /** 数据访问层由 Spring 注入，业务代码只依赖其方法语义 */
     private final DataStore dataStore;
+    private final PaymentService paymentService;
 
-    public AppointOrderService(DataStore dataStore) {
+    public AppointOrderService(DataStore dataStore, PaymentService paymentService) {
         this.dataStore = dataStore;
+        this.paymentService = paymentService;
     }
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    /** 下单结果：成功带订单，失败带原因。原因会直接透给前端，避免「预约失败」这种无信息量的提示 */
+    public record BookingResult(AppointOrder order, String error) {
+        public boolean ok() {
+            return order != null;
+        }
+    }
+
+    /** 下单过程中的业务拒绝，内部异常，不对外暴露 */
+    private static class BookingException extends RuntimeException {
+        BookingException(String message) {
+            super(message);
+        }
+    }
+
     /**
-     * 宠主提交预约申请
-     * 包含时段冲突校验
+     * 宠主提交预约申请：校验 → 派单 → 落库
+     *
+     * 「自动接单」就发生在这里：校验通过后直接以 CONFIRMED 状态插入，
+     * 不再有「待接单」环节，技师登录后在「待服务」里就能看到。
      */
+    public BookingResult book(int userId, int techId, int itemId, String appointDate, String timeSlot) {
+        try {
+            return new BookingResult(doBook(userId, techId, itemId, appointDate, timeSlot), null);
+        } catch (BookingException e) {
+            System.out.println(error("  " + e.getMessage()));
+            return new BookingResult(null, e.getMessage());
+        }
+    }
+
+    /** 兼容旧调用方（控制台入口），失败返回 null */
     public AppointOrder createOrder(int userId, int techId, int itemId, String appointDate, String timeSlot) {
-        // 校验用户
-        User user = dataStore.getUserById(userId);
-        if (user == null) {
-            System.out.println(error("  用户不存在"));
-            return null;
+        return book(userId, techId, itemId, appointDate, timeSlot).order();
+    }
+
+    private AppointOrder doBook(int userId, int techId, int itemId, String appointDate, String timeSlot) {
+        if (dataStore.getUserById(userId) == null) {
+            throw new BookingException("用户不存在");
         }
         Technician tech = dataStore.getTechnicianById(techId);
         if (tech == null) {
-            System.out.println(error("  技师不存在"));
-            return null;
+            throw new BookingException("技师不存在");
         }
         if ("OFF_DUTY".equals(tech.getWorkStatus())) {
-            System.out.println(error("  该技师当前离岗，无法预约"));
-            return null;
+            throw new BookingException("该技师当前离岗，无法预约");
         }
         ServiceItem item = dataStore.getServiceItemById(itemId);
         if (item == null) {
-            System.out.println(error("  洗护项目不存在"));
-            return null;
+            throw new BookingException("洗护项目不存在");
         }
         if (!item.isOnSale()) {
-            System.out.println(error("  该洗护项目已下架，无法预约"));
-            return null;
+            throw new BookingException("该洗护项目已下架，无法预约");
         }
         if (appointDate == null || appointDate.trim().isEmpty()) {
-            System.out.println(error("  预约日期不能为空"));
-            return null;
+            throw new BookingException("预约日期不能为空");
         }
         if (timeSlot == null || timeSlot.trim().isEmpty()) {
-            System.out.println(error("  预约时段不能为空"));
-            return null;
+            throw new BookingException("预约时段不能为空");
         }
         // 格式校验必须前置：非法日期直接进 SQL 的 DATE 列会抛数据库异常，
         // 对外表现为 500「服务器内部错误」，实际是用户填错了格式。
         if (!Validators.isIsoDate(appointDate)) {
-            System.out.println(error("  预约日期格式不正确，应为 yyyy-MM-dd"));
-            return null;
+            throw new BookingException("预约日期格式不正确，应为 yyyy-MM-dd");
         }
         if (!Validators.isValidSlot(timeSlot)) {
-            System.out.println(error("  预约时段格式不正确，应为 HH:mm-HH:mm 且开始早于结束"));
-            return null;
+            throw new BookingException("预约时段格式不正确，应为 HH:mm-HH:mm 且开始早于结束");
         }
         String date = appointDate.trim();
         String slot = timeSlot.trim();
         if (Validators.isPastDate(date)) {
-            System.out.println(error("  不能预约已经过去的日期"));
-            return null;
+            throw new BookingException("不能预约已经过去的日期");
         }
+
+        // 时段已结束的单不能接：否则下一轮定时任务会立刻把它判为「服务结束」并扣款
+        LocalDateTime slotEnd = SlotTime.end(date, slot);
+        if (slotEnd == null) {
+            throw new BookingException("预约时段格式不正确，应为 HH:mm-HH:mm");
+        }
+        if (!slotEnd.isAfter(LocalDateTime.now())) {
+            throw new BookingException("该时段已经结束，请选择尚未开始的时段");
+        }
+
         if (dataStore.hasTimeConflict(techId, date, slot)) {
-            System.out.println(error("  该技师在 " + date + " " + slot + " 时段已有预约，请选择其他时段"));
-            return null;
+            throw new BookingException("该技师 " + date + " " + slot
+                    + " 已有预约（先到先得），请换时段或换技师");
         }
-        AppointOrder order = new AppointOrder(0, userId, techId, itemId, date, slot, "PENDING");
-        // 唯一索引兜底：先查冲突再插入之间仍有并发窗口，
-        // 由数据库保证同一技师同一时段只存在一个有效单。
+
+        // 下单即派单：直接以 CONFIRMED 落库，技师无需再手动接单
+        AppointOrder order = new AppointOrder(0, userId, techId, itemId, date, slot, "CONFIRMED");
+        // 唯一索引兜底：上面的查冲突与下面的插入之间仍有并发窗口，
+        // 由数据库决定谁先占到该时段，后到者在这里被拦下。
         if (!dataStore.addAppointOrder(order)) {
-            System.out.println(error("  该时段刚被其他用户占下，请重新选择"));
-            return null;
+            throw new BookingException("该时段刚被更早提交的预约占用（先到先得），请换时段或换技师");
         }
-        System.out.println(success("  预约成功！订单ID: " + order.getOrderId()));
+        System.out.println(success("  预约成功！订单ID: " + order.getOrderId()
+                + "，已自动派单给技师 " + techId));
         return order;
     }
 
@@ -112,7 +155,12 @@ public class AppointOrderService {
         }
     }
 
-    /** 宠主取消未接单预约 */
+    /**
+     * 宠主取消预约
+     *
+     * 新流程下「已接单」也可以取消，但必须在服务开始之前：
+     * 服务一旦开始（或已完工），取消就意味着退款与技师工时结算，不属于宠主自助的范围。
+     */
     public boolean cancelOrder(int userId, int orderId) {
         AppointOrder order = dataStore.getAppointOrderById(orderId);
         if (order == null) {
@@ -123,24 +171,30 @@ public class AppointOrderService {
             System.out.println(error("  无权操作他人订单"));
             return false;
         }
-        if (!"PENDING".equals(order.getOrderStatus())) {
-            System.out.println(error("  只能取消待接单状态的订单"));
+        String status = order.getOrderStatus();
+        if (!"PENDING".equals(status) && !"CONFIRMED".equals(status)) {
+            System.out.println(error("  当前状态不允许取消（服务已开始或已结束）"));
             return false;
         }
-        // 条件更新：仅当状态确实是 PENDING 时才改成 CANCELLED，
-        // 并发下两个请求同时取消，只有一个会真正改动数据
-        return updateStatus(orderId, "PENDING", "CANCELLED", "  订单已取消");
+        LocalDateTime start = SlotTime.start(order.getAppointDate(), order.getTimeSlot());
+        if (start != null && !LocalDateTime.now().isBefore(start)) {
+            System.out.println(error("  服务已到开始时间，如需取消请联系门店"));
+            return false;
+        }
+        // 条件更新：把期望的原状态写进 WHERE，并发下两个请求只有一个能改成功
+        return updateStatus(orderId, status, "CANCELLED", "  订单已取消");
     }
 
-    /** 技师查看待接单预约 */
+    /** 技师查看待服务预约（已接单，含改造前的历史待接单） */
     public void listPendingOrders(int techId) {
-        List<AppointOrder> orders = dataStore.getOrdersByTechIdAndStatus(techId, "PENDING");
+        List<AppointOrder> orders = dataStore.getOrdersByTechIdAndStatuses(
+                techId, List.of("PENDING", "CONFIRMED"));
         if (orders.isEmpty()) {
-            System.out.println(warn("  暂无待接单预约"));
+            System.out.println(warn("  暂无待服务预约"));
             return;
         }
         blankLine();
-        System.out.println(title("待接单预约"));
+        System.out.println(title("待服务预约"));
         cardDivider();
         for (AppointOrder o : orders) {
             printOrderDetail(o);
@@ -148,8 +202,12 @@ public class AppointOrderService {
         }
     }
 
-    /** 技师接收预约(待接单 -> 服务中) */
-    public boolean acceptOrder(int techId, int orderId) {
+    /**
+     * 技师开始服务（已接单 → 服务中）
+     *
+     * 正常情况下由定时任务在预约开始时间自动触发，这里是技师提前开工的入口。
+     */
+    public boolean startOrder(int techId, int orderId) {
         AppointOrder order = dataStore.getAppointOrderById(orderId);
         if (order == null) {
             System.out.println(error("  订单不存在"));
@@ -159,15 +217,30 @@ public class AppointOrderService {
             System.out.println(error("  该订单不属于您"));
             return false;
         }
-        if (!"PENDING".equals(order.getOrderStatus())) {
-            System.out.println(error("  只能接收待接单状态的订单"));
+        String status = order.getOrderStatus();
+        if (!"CONFIRMED".equals(status) && !"PENDING".equals(status)) {
+            System.out.println(error("  只能开始已接单状态的订单"));
             return false;
         }
-        // 条件更新：仅当状态确实是 PENDING 时才改成 IN_SERVICE
-        return updateStatus(orderId, "PENDING", "IN_SERVICE", "  已接单，订单进入服务中状态");
+        // 先按 CONFIRMED 条件更新；历史 PENDING 单再试一次
+        if (dataStore.updateOrderStatusIfCurrent(orderId, status, "IN_SERVICE") == 0) {
+            System.out.println(error("  订单状态已被其他操作改变，请刷新后重试"));
+            return false;
+        }
+        System.out.println(success("  已开始服务，订单进入服务中状态"));
+        return true;
     }
 
-    /** 技师标记服务完成(服务中 -> 已完成)，同步生成服务流水 */
+    /** 兼容旧接口名：接单即开始服务（新流程里下单时已自动接单） */
+    public boolean acceptOrder(int techId, int orderId) {
+        return startOrder(techId, orderId);
+    }
+
+    /**
+     * 技师标记服务完成（服务中 → 已完成），同步结算并写流水
+     *
+     * 提前完工也走这里：不等预约时段结束，技师点了完成就按项目价收款。
+     */
     public boolean completeOrder(int techId, int orderId) {
         AppointOrder order = dataStore.getAppointOrderById(orderId);
         if (order == null) {
@@ -182,20 +255,56 @@ public class AppointOrderService {
             System.out.println(error("  只能完成服务中状态的订单"));
             return false;
         }
-        // 条件更新：把期望的原状态写进 WHERE，靠数据库保证只有真正完成
-        // 状态迁移的那一次才会生效。并发下两个请求同时到达，也只有一个能改成功，
-        // 避免同一订单被记两次流水。
+        return finishAndSettle(order, "技师完工");
+    }
+
+    /**
+     * 完工 + 结算 + 入账
+     *
+     * 顺序很关键：
+     *   1) 条件更新 IN_SERVICE → COMPLETED，抢到「结算权」的那一次才继续往下走，
+     *      并发下不会出现两张流水、两次扣款；
+     *   2) 发起支付（当前为模拟渠道，真实渠道即在这里下单/确认）；
+     *   3) 标记订单已支付、写服务流水（流水有 order_id 唯一索引兜底）。
+     * 第 2 步失败时订单已是 COMPLETED 但 UNPAID，由定时任务的补偿扫描重试，
+     * 不会出现「钱收了单没完成」或「单完成了永远不结账」。
+     */
+    private boolean finishAndSettle(AppointOrder order, String reason) {
+        int orderId = order.getOrderId();
         int affected = dataStore.updateOrderStatusIfCurrent(orderId, "IN_SERVICE", "COMPLETED");
         if (affected == 0) {
             System.out.println(error("  订单状态已被其他操作改变，请刷新后重试"));
             return false;
         }
         order.setOrderStatus("COMPLETED");
+
         ServiceItem item = dataStore.getServiceItemById(order.getItemId());
         double price = item != null ? item.getPrice() : 0;
-        ServiceLog log = new ServiceLog(0, orderId, LocalDateTime.now().format(FMT), price);
-        dataStore.addServiceLog(log);
-        System.out.println(success("  服务已完成！订单ID: " + orderId + "，消费金额: " + highlight(price + "元")));
+
+        settle(order, price, reason);
+        return true;
+    }
+
+    /**
+     * 收款 + 记流水，幂等。
+     *
+     * 支付失败只记日志、不抛异常：订单已经完成，钱的事由补偿任务继续跟。
+     * 返回 true 表示本次确实把钱记上了。
+     */
+    private boolean settle(AppointOrder order, double price, String reason) {
+        int orderId = order.getOrderId();
+        String tradeNo = paymentService.charge(orderId, price);
+        if (tradeNo == null) {
+            System.out.println(error("  [支付] 订单 " + orderId + " 扣款失败，已转入待补偿队列"));
+            return false;
+        }
+        boolean firstPay = paymentService.markPaid(orderId, price);
+        dataStore.addServiceLogIfAbsent(new ServiceLog(0, orderId,
+                LocalDateTime.now().format(FMT), price));
+        order.setPaymentStatus("PAID");
+        order.setPayAmount(price);
+        System.out.println(success("  " + reason + "：订单 " + orderId + " 已完成并支付 "
+                + highlight(price + "元") + "，交易号 " + tradeNo + (firstPay ? "" : "（此前已支付）")));
         return true;
     }
 
@@ -317,74 +426,124 @@ public class AppointOrderService {
     }
 
     /**
-     * 自动更新过期订单状态
+     * 自动流转（定时任务与列表接口共用）
+     *
      * 规则：
-     * - 预约时间已过 + 待接单(PENDING) → 自动取消(CANCELLED)
-     * - 预约时间已过 + 服务中(IN_SERVICE) → 自动完成(COMPLETED)，并生成服务流水
+     *   PENDING（改造前的历史单）未到期      → CONFIRMED，自动接单
+     *   PENDING 已过结束时间                → CANCELLED，视为错过
+     *   CONFIRMED 到开始时间                → IN_SERVICE，自动开工
+     *   CONFIRMED 已过结束时间（从未开工）   → IN_SERVICE → COMPLETED，补一次自动完工
+     *   IN_SERVICE 已过结束时间             → COMPLETED + 自动支付 + 写流水
+     *
+     * 每个迁移都用「条件更新」，多实例同时扫、或与技师手动操作撞上，
+     * 也只有一个能改成功，不会重复扣款或重复记流水。
      */
-    public void autoUpdateExpiredOrders() {
-        List<AppointOrder> orders = dataStore.getAllAppointOrders();
+    public void autoAdvanceOrders() {
         LocalDateTime now = LocalDateTime.now();
-        DateTimeFormatter dateFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
-        for (AppointOrder order : orders) {
+        for (AppointOrder order : dataStore.getAllAppointOrders()) {
             String status = order.getOrderStatus();
-            // 只处理待接单和服务中的订单
-            if (!"PENDING".equals(status) && !"IN_SERVICE".equals(status)) {
+            if (!"PENDING".equals(status) && !"CONFIRMED".equals(status)
+                    && !"IN_SERVICE".equals(status)) {
                 continue;
             }
-
-            // 解析预约日期和时段
-            LocalDateTime appointDateTime = parseAppointDateTime(order.getAppointDate(), order.getTimeSlot());
-            if (appointDateTime == null) {
+            LocalDateTime start = SlotTime.start(order.getAppointDate(), order.getTimeSlot());
+            LocalDateTime end = SlotTime.end(order.getAppointDate(), order.getTimeSlot());
+            if (start == null || end == null) {
+                // 时段文本不合法，跳过，不能让一条脏数据把整轮扫描带崩
                 continue;
             }
+            int orderId = order.getOrderId();
 
-            // 如果预约时间已过
-            if (now.isAfter(appointDateTime)) {
-                if ("PENDING".equals(status)) {
-                    // 待接单 → 已取消
-                    order.setOrderStatus("CANCELLED");
-                    dataStore.updateAppointOrder(order);
-                    System.out.println("[自动更新] 订单 " + order.getOrderId() + " 已过期，状态改为：已取消");
-                } else if ("IN_SERVICE".equals(status)) {
-                    // 服务中 → 已完成，生成服务流水
-                    order.setOrderStatus("COMPLETED");
-                    dataStore.updateAppointOrder(order);
-                    // 生成服务流水
-                    ServiceItem item = dataStore.getServiceItemById(order.getItemId());
-                    double price = item != null ? item.getPrice() : 0;
-                    ServiceLog log = new ServiceLog(0, order.getOrderId(),
-                        LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")), price);
-                    dataStore.addServiceLog(log);
-                    System.out.println("[自动更新] 订单 " + order.getOrderId() + " 已过期，状态改为：已完成");
+            if ("PENDING".equals(status)) {
+                if (!now.isBefore(end)) {
+                    if (dataStore.updateOrderStatusIfCurrent(orderId, "PENDING", "CANCELLED") > 0) {
+                        System.out.println("[自动流转] 订单 " + orderId + " 历史待接单已过时段，关闭");
+                    }
+                } else if (dataStore.updateOrderStatusIfCurrent(orderId, "PENDING", "CONFIRMED") > 0) {
+                    System.out.println("[自动流转] 订单 " + orderId + " 历史待接单已自动接单");
                 }
+                continue;
+            }
+
+            if ("CONFIRMED".equals(status)) {
+                if (!now.isBefore(end)) {
+                    // 时段已结束但一直没开工：补一次迁移，再走结算
+                    if (dataStore.updateOrderStatusIfCurrent(orderId, "CONFIRMED", "IN_SERVICE") == 0) {
+                        continue;
+                    }
+                    order.setOrderStatus("IN_SERVICE");
+                    finishAndSettle(order, "[自动流转] 时段结束自动完工");
+                } else if (!now.isBefore(start)
+                        && dataStore.updateOrderStatusIfCurrent(orderId, "CONFIRMED", "IN_SERVICE") > 0) {
+                    order.setOrderStatus("IN_SERVICE");
+                    System.out.println("[自动流转] 订单 " + orderId + " 到达开始时间，自动进入服务中");
+                }
+                continue;
+            }
+
+            // IN_SERVICE
+            if (!now.isBefore(end)) {
+                finishAndSettle(order, "[自动流转] 时段结束自动完工");
             }
         }
+
+        retryUnpaidCompleted();
     }
 
     /**
-     * 解析预约日期和时段为LocalDateTime
-     * 时段格式如 "09:00-10:00"，取结束时间作为过期时间
+     * 管理员标记订单完工（后台手动干预用）
+     *
+     * 走与自动结算同一条路径，保证「后台点完成」也会产生支付记录与流水，
+     * 否则营收统计里会少掉这些单。
      */
-    private static LocalDateTime parseAppointDateTime(String appointDate, String timeSlot) {
-        try {
-            LocalDate date = LocalDate.parse(appointDate, DateTimeFormatter.ofPattern("yyyy-MM-dd"));
-            // 解析时段结束时间，如 "09:00-10:00" -> 10:00
-            String[] parts = timeSlot.split("-");
-            if (parts.length == 2) {
-                LocalTime endTime = LocalTime.parse(parts[1].trim(), DateTimeFormatter.ofPattern("HH:mm"));
-                return LocalDateTime.of(date, endTime);
-            }
-        } catch (Exception e) {
-            // 解析失败，跳过该订单
+    public boolean adminComplete(int orderId) {
+        AppointOrder order = dataStore.getAppointOrderById(orderId);
+        if (order == null) {
+            return false;
         }
-        return null;
+        String status = order.getOrderStatus();
+        if ("CANCELLED".equals(status)) {
+            return false;
+        }
+        if ("COMPLETED".equals(status)) {
+            // 已完成但没付：补结算一次，已付则原样返回成功
+            if (!order.isPaid()) {
+                ServiceItem item = dataStore.getServiceItemById(order.getItemId());
+                settle(order, item != null ? item.getPrice() : 0, "管理员补结算");
+            }
+            return true;
+        }
+        if (!"IN_SERVICE".equals(status)) {
+            if (dataStore.updateOrderStatusIfCurrent(orderId, status, "IN_SERVICE") == 0) {
+                return false;
+            }
+            order.setOrderStatus("IN_SERVICE");
+        }
+        return finishAndSettle(order, "管理员标记完工");
+    }
+
+    /** 兼容旧调用名 */
+    public void autoUpdateExpiredOrders() {
+        autoAdvanceOrders();
+    }
+
+    /**
+     * 补偿：已完工但仍未支付的订单，重试一次结算。
+     * 支付渠道抖动、进程在「完工」与「收款」之间被杀，都会留下这种单。
+     */
+    private void retryUnpaidCompleted() {
+        for (AppointOrder order : dataStore.getUnpaidCompletedOrders()) {
+            ServiceItem item = dataStore.getServiceItemById(order.getItemId());
+            double price = item != null ? item.getPrice() : 0;
+            settle(order, price, "[补偿] 完工未支付补结算");
+        }
     }
 
     public static String getStatusName(String status) {
         switch (status) {
             case "PENDING": return "待接单";
+            case "CONFIRMED": return "已接单";
             case "IN_SERVICE": return "服务中";
             case "COMPLETED": return "已完成";
             case "CANCELLED": return "已取消";

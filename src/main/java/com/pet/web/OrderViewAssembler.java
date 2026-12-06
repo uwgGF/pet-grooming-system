@@ -48,12 +48,32 @@ public class OrderViewAssembler {
             view.put("userName", user != null ? user.getRealName() : "未知");
             view.put("techName", techName);
             view.put("itemName", item != null ? item.getItemName() : "未知");
+            view.put("price", item != null ? item.getPrice() : 0);
             view.put("appointDate", order.getAppointDate());
             view.put("timeSlot", order.getTimeSlot());
             view.put("orderStatus", order.getOrderStatus());
             view.put("statusName", AppointOrderService.getStatusName(order.getOrderStatus()));
+            // 支付信息与订单状态分开给，前端可以显示「已完成·已支付 ¥80.00」
+            view.put("paymentStatus", order.getPaymentStatus() == null ? "UNPAID" : order.getPaymentStatus());
+            view.put("paymentStatusName", paymentStatusName(order.getPaymentStatus()));
+            view.put("payAmount", order.getPayAmount());
+            view.put("payMethod", order.getPayMethod());
+            view.put("payTime", order.getPayTime());
+            view.put("paid", order.isPaid());
             list.add(view);
         }
         return list;
+    }
+
+    private String paymentStatusName(String status) {
+        if (status == null) {
+            return "未支付";
+        }
+        switch (status) {
+            case "PAID": return "已支付";
+            case "REFUNDED": return "已退款";
+            case "UNPAID": return "未支付";
+            default: return "未知";
+        }
     }
 }

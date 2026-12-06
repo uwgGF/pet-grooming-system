@@ -34,7 +34,7 @@ public class StatisticsService {
         System.out.println(title("系统数据总览"));
         cardDivider();
         System.out.println(listItem(tag("总预约订单数: ", highlight(String.valueOf(total)))));
-        System.out.println(listItem(tag("待接单订单数: ", highlight(String.valueOf(pending)))));
+        System.out.println(listItem(tag("待服务/服务中: ", highlight(String.valueOf(pending)))));
         System.out.println(listItem(tag("已完成订单数: ", highlight(String.valueOf(completed)))));
         System.out.println(listItem(tag("已取消订单数: ", highlight(String.valueOf(cancelled)))));
         System.out.println(listItem(tag("总营收:       ", highlight(revenue + "元"))));

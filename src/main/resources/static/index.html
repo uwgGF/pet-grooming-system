@@ -300,9 +300,11 @@ tbody tr:last-child td { border-bottom: none; }
   font-weight: 400;
 }
 .badge-pending { background: #fdf6ec; border-color: #faecd8; color: var(--warning); }
+.badge-confirmed { background: #eef2ff; border-color: #dfe7ff; color: #4f46e5; }
 .badge-in_service { background: var(--primary-light); border-color: #d9ecff; color: var(--primary); }
 .badge-completed { background: #f0f9eb; border-color: #e1f3d8; color: var(--success); }
 .badge-cancelled { background: #fef0f0; border-color: #fde2e2; color: var(--danger); }
+.badge-paid { background: #f0f9eb; border-color: #e1f3d8; color: var(--success); }
 
 /* ===== 数据统计卡 ===== */
 .stats-grid {
@@ -598,7 +600,7 @@ tbody tr:last-child td { border-bottom: none; }
   <div id="techPage" class="hidden">
     <div class="card layout">
       <div class="nav-pills" id="techNav">
-        <button class="nav-pill nav-pill-primary" onclick="techTab(this,'pending')">待接单</button>
+        <button class="nav-pill nav-pill-primary" onclick="techTab(this,'pending')">待服务</button>
         <button class="nav-pill" onclick="techTab(this,'history')">服务台账</button>
         <button class="nav-pill" onclick="showChangePassword()">修改密码</button>
         <button class="nav-pill" style="margin-left:auto" onclick="logout()">退出登录</button>
@@ -631,6 +633,7 @@ tbody tr:last-child td { border-bottom: none; }
 <script>
 let currentUser = null;
 let techRefreshTimer = null;
+let ownerRefreshTimer = null;
 // 登录凭证：登录时由服务端下发，之后每个请求都通过 X-Token 头带上。
 // 存 sessionStorage 而不是 localStorage —— 关掉标签页即失效，公共电脑上更安全。
 let authToken = sessionStorage.getItem('pet_token') || '';
@@ -659,6 +662,7 @@ function clearSession() {
 }
 function showAuth(msg) {
   if (techRefreshTimer) { clearInterval(techRefreshTimer); techRefreshTimer = null; }
+  if (ownerRefreshTimer) { clearInterval(ownerRefreshTimer); ownerRefreshTimer = null; }
   document.getElementById('authPage').classList.remove('hidden');
   ['ownerPage','techPage','adminPage','headerUser'].forEach(id =>document.getElementById(id).classList.add('hidden'));
   refreshCaptcha('login');
@@ -949,12 +953,12 @@ async function showBooking() {
     techs.forEach(t =>{ techOptions += '<option value="' + t.techId + '">' + t.name + ' (#' + t.techId + ')</option>'; });
     items.forEach(i =>{ itemOptions += '<option value="' + i.itemId + '">' + i.itemName + ' (¥' + i.price + ')</option>'; });
   } catch(e) {}
-  c.innerHTML = '<div class="section-title">提交预约</div>'
+  c.innerHTML = '<div class="section-title">提交预约 <span style="font-weight:400;font-size:0.82em;color:var(--text-secondary)">（提交后系统立即派单给所选技师，无需等待接单）</span></div>'
     + '<div style="max-width:420px">'
     + '<div class="form-group"><label>选择技师</label><select class="form-input" id="bkTech">' + techOptions + '</select></div>'
     + '<div class="form-group"><label>选择项目</label><select class="form-input" id="bkItem">' + itemOptions + '</select></div>'
     + '<div class="form-group"><label>预约日期</label><input class="form-input" id="bkDate" type="date"></div>'
-    + '<div class="form-group"><label>预约时段</label><input class="form-input" id="bkSlot" placeholder="如 09:00-10:00"></div>'
+    + '<div class="form-group"><label>预约时段</label><input class="form-input" id="bkSlot" placeholder="如 09:00-10:00，需为尚未开始的时段"></div>'
     + '<button class="btn btn-primary btn-lg" onclick="doBooking()">提交预约</button>'
     + '</div>';
   // Set min date to today
@@ -968,13 +972,17 @@ async function doBooking() {
   const date = document.getElementById('bkDate').value;
   const slot = document.getElementById('bkSlot').value;
   if (!techId || !itemId || !date || !slot) { toast('请完整填写预约信息', 'error'); return; }
-  const ok = await confirmModal('确认预约', '确定要提交该预约吗？');
+  const ok = await confirmModal('确认预约', '确定要提交该预约吗？提交后系统将自动派单给所选技师，同一时段先到先得。');
   if (!ok) return;
   const d = { action:'create', techId:techId, itemId:itemId, appointDate:date, timeSlot:slot };
   try {
     const res = await apiPost('/api/orders', d);
-    if (res.success) { toast('预约成功！订单ID: ' + res.orderId, 'success'); }
-    else { toast('预约失败', 'error'); }
+    if (res.success) {
+      toast('预约成功！已自动派单给 ' + res.techName + '（订单 #' + res.orderId + '）', 'success');
+    } else {
+      // 时段被更早的单抢占时，后端会带回具体原因，直接透给用户
+      toast(res.error || '预约失败', 'error');
+    }
   } catch(e) { toast('网络错误', 'error'); }
 }
 
@@ -982,7 +990,7 @@ async function loadMyOrders() {
   const orders = await api('/api/orders');
   const c = document.getElementById('ownerContent');
   if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon"></div><p>暂无预约记录</p></div>'; return; }
-  let html = '<div class="section-title">我的预约记录</div>';
+  let html = '<div class="section-title">我的预约记录 <span style="font-weight:400;font-size:0.82em;color:var(--text-secondary)">（状态由系统按预约时间自动推进，每 20 秒刷新）</span></div>';
   orders.forEach(o =>{
     html += '<div class="order-card"><div class="order-header"><span class="order-id">#' + o.orderId + '</span>'
       + '<span class="' + badgeClass(o.orderStatus) + '">' + o.statusName + '</span></div>'
@@ -992,12 +1000,34 @@ async function loadMyOrders() {
       + '<div><span class="label">日期</span><br>' + o.appointDate + '</div>'
       + '<div><span class="label">时段</span><br>' + o.timeSlot + '</div>'
       + '</div>';
-    if (o.orderStatus === 'PENDING') {
+    // 支付信息：完成即自动结算，这里告诉用户扣了多少钱、什么时候扣的
+    if (o.paid) {
+      html += '<div class="order-footer" style="justify-content:flex-start;gap:10px;color:var(--success)">'
+        + '<span class="badge badge-paid">已支付 ¥' + Number(o.payAmount || 0).toFixed(2) + '</span>'
+        + '<span style="font-size:0.82em;color:var(--text-secondary)">' + (o.payTime || '') + ' · 模拟支付</span>'
+        + '</div>';
+    } else if (o.orderStatus === 'COMPLETED') {
+      html += '<div class="order-footer" style="justify-content:flex-start"><span class="badge badge-pending">待结算</span></div>';
+    }
+    // 服务开始前都可以取消（已接单也允许）
+    if (o.orderStatus === 'PENDING' || o.orderStatus === 'CONFIRMED') {
       html += '<div class="order-footer"><button class="btn btn-danger btn-sm" onclick="cancelOrder(' + o.orderId + ')">取消预约</button></div>';
     }
     html += '</div>';
   });
   c.innerHTML = html;
+  startOwnerAutoRefresh();
+}
+
+// 订单状态由服务端定时推进，页面留一个轻量刷新，用户不用手动按 F5
+function startOwnerAutoRefresh() {
+  if (ownerRefreshTimer) clearInterval(ownerRefreshTimer);
+  ownerRefreshTimer = setInterval(() =>{
+    const page = document.getElementById('ownerPage');
+    if (!page || page.classList.contains('hidden')) return;
+    const title = document.querySelector('#ownerContent .section-title');
+    if (title && title.textContent.includes('我的预约')) loadMyOrders();
+  }, 20000);
 }
 
 async function cancelOrder(id) {
@@ -1013,48 +1043,62 @@ function startTechAutoRefresh() {
   if (techRefreshTimer) clearInterval(techRefreshTimer);
   techRefreshTimer = setInterval(() =>{
     const pendingActive = document.querySelector('#techNav .nav-pill-primary');
-    if (pendingActive && pendingActive.textContent.includes('待接单')) loadPendingOrders();
+    if (pendingActive && pendingActive.textContent.includes('待服务')) loadPendingOrders();
   }, 15000);
 }
 
+/**
+ * 待服务列表 = 已接单 + 服务中（含改造前的历史待接单）
+ * 下单时系统已自动派单，技师不需要「接单」，只需要在到店后开始服务、结束后完成。
+ */
 async function loadPendingOrders() {
-  const orders = await api('/api/orders?status=PENDING');
+  const orders = await api('/api/orders?status=PENDING,CONFIRMED,IN_SERVICE');
   const c = document.getElementById('techContent');
-  // Update nav badge
   const pendingPill = document.querySelector('#techNav .nav-pill-primary');
-  if (pendingPill) pendingPill.innerHTML = ' 待接单' + (orders.length ? ' <span style="background:#fff;color:#6366f1;padding:1px 7px;border-radius:10px;font-size:0.75em;margin-left:4px;font-weight:700">' + orders.length + '</span>' : '');
-  if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon"></div><p>暂无待接单预约</p></div>'; startTechAutoRefresh(); return; }
-  let html = '<div class="section-title">待接单预约 <span style="font-weight:400;font-size:0.82em;color:var(--text-secondary)">（每15秒自动刷新）</span></div>';
+  if (pendingPill) pendingPill.innerHTML = ' 待服务' + (orders.length ? ' <span style="background:#fff;color:#6366f1;padding:1px 7px;border-radius:10px;font-size:0.75em;margin-left:4px;font-weight:700">' + orders.length + '</span>' : '');
+  if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon"></div><p>暂无待服务预约</p></div>'; startTechAutoRefresh(); return; }
+  let html = '<div class="section-title">待服务与进行中 <span style="font-weight:400;font-size:0.82em;color:var(--text-secondary)">（系统按预约时间自动推进，每15秒刷新）</span></div>';
   orders.forEach(o =>{
     html += '<div class="order-card"><div class="order-header"><span class="order-id">#' + o.orderId + '</span>'
-      + '<span class="badge badge-pending">待接单</span></div>'
+      + '<span class="' + badgeClass(o.orderStatus) + '">' + o.statusName + '</span></div>'
       + '<div class="order-body">'
       + '<div><span class="label">宠主</span><br>' + esc(o.userName) + '</div>'
       + '<div><span class="label">项目</span><br>' + esc(o.itemName) + '</div>'
       + '<div><span class="label">日期</span><br>' + o.appointDate + '</div>'
       + '<div><span class="label">时段</span><br>' + o.timeSlot + '</div>'
-      + '</div>'
-      + '<div class="order-footer"><button class="btn btn-success btn-sm" onclick="acceptOrder(' + o.orderId + ')">接单</button></div>'
       + '</div>';
+    if (o.orderStatus === 'IN_SERVICE') {
+      html += '<div class="order-footer"><button class="btn btn-warning btn-sm" onclick="completeOrder(' + o.orderId + ')">完成服务并结算</button></div>';
+    } else {
+      html += '<div class="order-footer"><button class="btn btn-success btn-sm" onclick="startOrder(' + o.orderId + ')">开始服务</button></div>';
+    }
+    html += '</div>';
   });
   c.innerHTML = html;
   startTechAutoRefresh();
 }
 
-async function acceptOrder(id) {
-  const ok = await confirmModal('确认接单', '确定接受该预约订单吗？');
+async function startOrder(id) {
+  const ok = await confirmModal('开始服务', '确认已到店并开始为该宠主服务？');
   if (!ok) return;
-  await apiPost('/api/orders', { action:'accept', orderId:id });
-  toast('已接单', 'success');
-  loadPendingOrders();
+  try {
+    const res = await apiPost('/api/orders', { action:'start', orderId:id });
+    if (res.success) { toast('已开始服务', 'success'); loadPendingOrders(); }
+    else { toast(res.error || '操作失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
 }
 
+// 兼容旧名字：接单按钮已移除，保留函数避免残留引用报错
+async function acceptOrder(id) { return startOrder(id); }
+
 async function completeOrder(id) {
-  const ok = await confirmModal('确认完成', '确认该服务已完成？');
+  const ok = await confirmModal('完成服务', '确认服务已完成？完成后系统将自动结算并计入流水。');
   if (!ok) return;
-  await apiPost('/api/orders', { action:'complete', orderId:id });
-  toast('服务已完成', 'success');
-  loadTechHistory();
+  try {
+    const res = await apiPost('/api/orders', { action:'complete', orderId:id });
+    if (res.success) { toast('服务已完成，已自动扣款并计入流水', 'success'); loadPendingOrders(); }
+    else { toast(res.error || '操作失败', 'error'); }
+  } catch(e) { toast('网络错误', 'error'); }
 }
 
 async function loadTechHistory() {
@@ -1073,7 +1117,10 @@ async function loadTechHistory() {
       + '<div><span class="label">时段</span><br>' + o.timeSlot + '</div>'
       + '</div>';
     if (o.orderStatus === 'IN_SERVICE') {
-      html += '<div class="order-footer"><button class="btn btn-warning btn-sm" onclick="completeOrder(' + o.orderId + ')">完成服务</button></div>';
+      html += '<div class="order-footer"><button class="btn btn-warning btn-sm" onclick="completeOrder(' + o.orderId + ')">完成服务并结算</button></div>';
+    } else if (o.paid) {
+      html += '<div class="order-footer" style="justify-content:flex-start;color:var(--success)">'
+        + '<span class="badge badge-paid">已支付 ¥' + Number(o.payAmount || 0).toFixed(2) + '</span></div>';
     }
     html += '</div>';
   });
@@ -1088,11 +1135,11 @@ async function loadAdminStats() {
     if (!s || s.success === false) { c.innerHTML = '<div class="empty-state"><p>加载失败，请刷新重试</p></div>'; return; }
     let html = '<div class="stats-grid">'
       + '<div class="stat-card stat-1"><div class="stat-icon"></div><div class="stat-num">' + s.totalOrders + '</div><div class="stat-label">总订单数</div></div>'
-      + '<div class="stat-card stat-pending"><div class="stat-icon"></div><div class="stat-num">' + (s.pendingOrders||0) + '</div><div class="stat-label">待接单</div></div>'
+      + '<div class="stat-card stat-pending"><div class="stat-icon"></div><div class="stat-num">' + (s.waitingOrders||0) + '</div><div class="stat-label">待服务（已接单 ' + (s.confirmedOrders||0) + '）</div></div>'
       + '<div class="stat-card stat-service"><div class="stat-icon"></div><div class="stat-num">' + (s.inServiceOrders||0) + '</div><div class="stat-label">服务中</div></div>'
       + '<div class="stat-card stat-2"><div class="stat-icon"></div><div class="stat-num">' + s.completedOrders + '</div><div class="stat-label">已完成</div></div>'
       + '<div class="stat-card stat-3"><div class="stat-icon"></div><div class="stat-num">' + s.cancelledOrders + '</div><div class="stat-label">已取消</div></div>'
-      + '<div class="stat-card stat-4"><div class="stat-icon"></div><div class="stat-num">¥' + s.totalRevenue + '</div><div class="stat-label">总营收</div></div>'
+      + '<div class="stat-card stat-4"><div class="stat-icon"></div><div class="stat-num">¥' + s.totalRevenue + '</div><div class="stat-label">总流水 · 已收款 ¥' + Number(s.paidAmount||0).toFixed(2) + '</div></div>'
       + '</div>';
     if (s.itemPopularity && s.itemPopularity.length >0) {
       html += '<div class="section-title">项目预约热度</div><div class="table-wrapper"><table class="stats-table"><thead><tr><th>项目</th><th>预约次数</th></tr></thead><tbody>';
@@ -1513,13 +1560,17 @@ async function loadAllOrders() {
     const orders = await apiGet('/api/admin/orders');
     if (!Array.isArray(orders)) { c.innerHTML = '<div class="empty-state"><p>加载失败，请刷新重试</p></div>'; return; }
     if (!orders.length) { c.innerHTML = '<div class="empty-state"><div class="empty-icon"></div><p>暂无订单</p></div>'; return; }
-  let html = '<div class="section-title">订单管理 <span style="font-weight:400;font-size:0.82em;color:var(--text-secondary)">（可修改状态/删除）</span></div>'
-    + '<div class="table-wrapper"><table><thead><tr><th>ID</th><th>宠主</th><th>技师</th><th>项目</th><th>日期</th><th>时段</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+  let html = '<div class="section-title">订单管理 <span style="font-weight:400;font-size:0.82em;color:var(--text-secondary)">（状态由系统自动推进，可人工干预/删除）</span></div>'
+    + '<div class="table-wrapper"><table><thead><tr><th>ID</th><th>宠主</th><th>技师</th><th>项目</th><th>日期</th><th>时段</th><th>状态</th><th>支付</th><th>操作</th></tr></thead><tbody>';
   orders.forEach(o =>{
     html += '<tr><td>#' + o.orderId + '</td><td>' + esc(o.userName) + '</td><td>' + esc(o.techName) + '</td><td>' + esc(o.itemName) + '</td><td>' + o.appointDate + '</td><td>' + o.timeSlot + '</td>'
       + '<td><span class="' + badgeClass(o.orderStatus) + '">' + o.statusName + '</span></td>'
+      + '<td>' + (o.paid
+          ? '<span class="badge badge-paid">¥' + Number(o.payAmount || 0).toFixed(2) + '</span>'
+          : '<span style="color:var(--text-secondary);font-size:0.85em">未支付</span>') + '</td>'
       + '<td style="white-space:nowrap">'
       + '<select class="form-input" style="padding:4px 8px;font-size:0.78em;width:auto;display:inline-block;vertical-align:middle" id="status_' + o.orderId + '">'
+      + '<option value="CONFIRMED"' + (o.orderStatus==='CONFIRMED'?' selected':'') + '>已接单</option>'
       + '<option value="PENDING"' + (o.orderStatus==='PENDING'?' selected':'') + '>待接单</option>'
       + '<option value="IN_SERVICE"' + (o.orderStatus==='IN_SERVICE'?' selected':'') + '>服务中</option>'
       + '<option value="COMPLETED"' + (o.orderStatus==='COMPLETED'?' selected':'') + '>已完成</option>'

@@ -69,15 +69,13 @@ public class AdminOrderController {
             if (!isValidStatus(newStatus)) {
                 throw ApiException.badRequest("无效状态");
             }
+            if ("COMPLETED".equals(newStatus)) {
+                // 完成必须带结算：支付记录与流水都由 service 统一写，避免后台改状态绕过收款
+                orderService.adminComplete(orderId);
+                return Map.of("success", true);
+            }
             order.setOrderStatus(newStatus);
             dataStore.updateAppointOrder(order);
-            // 标记完成时补写服务流水，营收统计依赖这张表；已有流水则不重复写
-            if ("COMPLETED".equals(newStatus) && dataStore.getLogsByOrderId(orderId).isEmpty()) {
-                ServiceItem item = dataStore.getServiceItemById(order.getItemId());
-                double price = item != null ? item.getPrice() : 0;
-                dataStore.addServiceLog(new ServiceLog(0, orderId,
-                        LocalDateTime.now().format(FMT), price));
-            }
             return Map.of("success", true);
         } else if ("delete".equals(action)) {
             Integer orderId = body.integer("orderId");
@@ -94,8 +92,9 @@ public class AdminOrderController {
     }
 
     private boolean isValidStatus(String status) {
-        return "PENDING".equals(status) || "IN_SERVICE".equals(status)
-                || "COMPLETED".equals(status) || "CANCELLED".equals(status);
+        return "PENDING".equals(status) || "CONFIRMED".equals(status)
+                || "IN_SERVICE".equals(status) || "COMPLETED".equals(status)
+                || "CANCELLED".equals(status);
     }
 
     // ==================== 经营统计 ====================
@@ -110,8 +109,15 @@ public class AdminOrderController {
         stats.put("completedOrders", dataStore.countCompletedOrders());
         stats.put("cancelledOrders", dataStore.countCancelledOrders());
         stats.put("inServiceOrders", dataStore.countInServiceOrders());
-        stats.put("pendingOrders", dataStore.countPendingOrders());
+        // 待服务 = 已接单 + 历史待接单，前端只显示一个数字
+        int pending = dataStore.countByStatus("PENDING");
+        int confirmed = dataStore.countByStatus("CONFIRMED");
+        stats.put("pendingOrders", pending);
+        stats.put("confirmedOrders", confirmed);
+        stats.put("waitingOrders", pending + confirmed);
         stats.put("totalRevenue", dataStore.getTotalRevenue());
+        // 资金口径：支付表求和；与流水口径对比可发现「完工未收款」的异常单
+        stats.put("paidAmount", dataStore.getPaidAmount());
 
         // 项目热度：GROUP BY 之后补上项目名
         List<Map<String, Object>> popularity = new ArrayList<>();

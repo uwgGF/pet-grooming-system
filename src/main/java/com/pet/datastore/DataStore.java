@@ -1,6 +1,7 @@
 package com.pet.datastore;
 
 import com.pet.entity.AppointOrder;
+import com.pet.entity.Payment;
 import com.pet.entity.ServiceItem;
 import com.pet.entity.ServiceLog;
 import com.pet.entity.ServiceType;
@@ -72,13 +73,27 @@ public class DataStore {
             rs.getInt("item_id"),
             rs.getString("appoint_date"),
             rs.getString("time_slot"),
-            rs.getString("order_status"));
+            rs.getString("order_status"),
+            rs.getString("payment_status"),
+            // 未支付的单 pay_amount 为 NULL，getDouble 会返回 0，用包装类型区分「0 元」与「没付过」
+            rs.getObject("pay_amount") == null ? null : rs.getDouble("pay_amount"),
+            rs.getString("pay_method"),
+            rs.getString("pay_time"));
 
     private static final RowMapper<ServiceLog> LOG_MAPPER = (rs, i) -> new ServiceLog(
             rs.getInt("log_id"),
             rs.getInt("order_id"),
             rs.getString("finish_time"),
             rs.getDouble("total_price"));
+
+    private static final RowMapper<Payment> PAYMENT_MAPPER = (rs, i) -> new Payment(
+            rs.getInt("pay_id"),
+            rs.getInt("order_id"),
+            rs.getDouble("amount"),
+            rs.getString("method"),
+            rs.getString("status"),
+            rs.getString("trade_no"),
+            rs.getString("pay_time"));
 
     // ==================== 内部助手 ====================
 
@@ -305,6 +320,33 @@ public class DataStore {
                 + "ORDER BY order_id DESC", ORDER_MAPPER, techId, status);
     }
 
+    /** 技师名下指定多个状态的订单（技师端「待服务」= 已接单 + 历史待接单） */
+    public List<AppointOrder> getOrdersByTechIdAndStatuses(int techId, List<String> statuses) {
+        if (statuses == null || statuses.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(statuses.size(), "?"));
+        Object[] args = new Object[statuses.size() + 1];
+        args[0] = techId;
+        for (int i = 0; i < statuses.size(); i++) {
+            args[i + 1] = statuses.get(i);
+        }
+        return jdbc.query("SELECT * FROM appoint_order WHERE tech_id = ? AND order_status IN ("
+                + placeholders + ") ORDER BY appoint_date, time_slot, order_id", ORDER_MAPPER, args);
+    }
+
+    /** 待结算的订单：已完工但钱没到账，由定时任务补偿重试 */
+    public List<AppointOrder> getUnpaidCompletedOrders() {
+        return jdbc.query("SELECT * FROM appoint_order WHERE order_status = 'COMPLETED' "
+                + "AND payment_status = 'UNPAID' ORDER BY order_id", ORDER_MAPPER);
+    }
+
+    public int countByStatus(String status) {
+        Integer n = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM appoint_order WHERE order_status = ?", Integer.class, status);
+        return n == null ? 0 : n;
+    }
+
     /**
      * 检查同一技师同一日期时段是否已有预约（排除已取消订单）
      * 命中 idx_tech_date_slot 复合索引，LIMIT 1 命中即返回，不做全表扫描
@@ -349,6 +391,55 @@ public class DataStore {
     public List<ServiceLog> getLogsByOrderId(int orderId) {
         return jdbc.query("SELECT * FROM service_log WHERE order_id = ? ORDER BY log_id DESC",
                 LOG_MAPPER, orderId);
+    }
+
+    /**
+     * 写流水，已存在则跳过。
+     * 自动结算和后台手动完成可能同时走到这里，靠 uk_log_order 保证只记一笔，
+     * 返回 false 表示这笔流水之前就写过了。
+     */
+    public boolean addServiceLogIfAbsent(ServiceLog log) {
+        int affected = jdbc.update("INSERT IGNORE INTO service_log (order_id, finish_time, total_price) "
+                        + "VALUES (?, ?, ?)",
+                log.getOrderId(), log.getFinishTime(), log.getTotalPrice());
+        return affected > 0;
+    }
+
+    // ==================== Payment ====================
+
+    /** 新增支付记录；返回 false 表示该订单已有一条支付记录（唯一索引挡住） */
+    public boolean addPayment(Payment payment) {
+        try {
+            int id = insert("INSERT INTO payment (order_id, amount, method, status, trade_no, pay_time) "
+                            + "VALUES (?, ?, ?, ?, ?, ?)",
+                    payment.getOrderId(), payment.getAmount(), payment.getMethod(),
+                    payment.getStatus(), payment.getTradeNo(), payment.getPayTime());
+            payment.setPayId(id);
+            return true;
+        } catch (DuplicateKeyException e) {
+            return false;
+        }
+    }
+
+    public Payment getPaymentByOrderId(int orderId) {
+        return one("SELECT * FROM payment WHERE order_id = ?", PAYMENT_MAPPER, orderId);
+    }
+
+    /**
+     * 把订单标记为已支付。
+     * WHERE 带上 payment_status = 'UNPAID'，重复结算时不会把支付时间改掉。
+     */
+    public boolean markOrderPaid(int orderId, double amount, String method, String payTime) {
+        return jdbc.update("UPDATE appoint_order SET payment_status = 'PAID', pay_amount = ?, "
+                        + "pay_method = ?, pay_time = ? WHERE order_id = ? AND payment_status = 'UNPAID'",
+                amount, method, payTime, orderId) > 0;
+    }
+
+    /** 已支付总额（资金口径，与流水口径分开统计，便于对账） */
+    public double getPaidAmount() {
+        Double sum = jdbc.queryForObject(
+                "SELECT IFNULL(SUM(amount), 0) FROM payment WHERE status = 'SUCCESS'", Double.class);
+        return sum == null ? 0 : sum;
     }
 
     // ==================== 聚合统计（交由数据库计算） ====================
